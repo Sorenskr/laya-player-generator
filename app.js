@@ -4,6 +4,7 @@
  * ==========================================================================
  */
 
+window.__isInitialPreBoot = true;
 window.showToast = function (msg) {
     const container = document.getElementById('toast-container');
     if (!container) return;
@@ -11,7 +12,7 @@ window.showToast = function (msg) {
     const toast = document.createElement('div');
     toast.className = 'toast';
     // 页面初始化恢复缓存期间，不弹出任何打扰用户的 Toast
-    if (window.__isRestoringStorage) return;
+    if (window.__isRestoringStorage || window.__isInitialPreBoot) return;
 
     // 剥离所有 Emoji 小表情、压缩冗余提示词，且仅保留最新 1 条轻提示，绝不堆叠遮挡画面
     let cleanMsg = String(msg || '')
@@ -36,7 +37,7 @@ window.showToast = function (msg) {
 };
 
 // 切换右侧控制面板选项卡
-window.switchRightTab = function (mode) {
+window.switchRightTab = function (mode, opts) {
     const tabWeb = document.getElementById('tab-btn-web');
     const tabCinema = document.getElementById('tab-btn-m-cinema');
     const tabDy = document.getElementById('tab-btn-dy');
@@ -50,13 +51,20 @@ window.switchRightTab = function (mode) {
     [tabWeb, tabCinema, tabDy, tabDm].forEach(b => b && b.classList.remove('active'));
     [panelWeb, panelCinema, panelDy, panelDm].forEach(p => p && p.classList.remove('active'));
 
-    if (mode === 'm-cinema') {
+    const resolvedMode = (mode === 'm-cinema' || mode === 'dy' || mode === 'dm') ? mode : 'web';
+    if (!opts || !opts.preserveExpand) {
+        if (typeof window.applyCleanFocusCardsForMode === 'function') {
+            window.applyCleanFocusCardsForMode(resolvedMode);
+        }
+    }
+
+    if (resolvedMode === 'm-cinema') {
         if (tabCinema) tabCinema.classList.add('active');
         if (panelCinema) panelCinema.classList.add('active');
-    } else if (mode === 'dy') {
+    } else if (resolvedMode === 'dy') {
         if (tabDy) tabDy.classList.add('active');
         if (panelDy) panelDy.classList.add('active');
-    } else if (mode === 'dm') {
+    } else if (resolvedMode === 'dm') {
         if (tabDm) tabDm.classList.add('active');
         if (panelDm) panelDm.classList.add('active');
     } else {
@@ -132,13 +140,14 @@ window.switchRightTab = function (mode) {
             { kw: '高能热度波浪曲线', id: 'card-web-wave' },
             { kw: '电脑端文案与预设自定义', id: 'card-web-text' },
             { kw: '手机顶部状态栏仿真配置', id: 'card-mc-statusbar' },
-            { kw: '左上角画质徽标与标题配置', id: 'card-mc-badge' },
+            { kw: '画质徽标与标题配置', id: 'card-mc-badge' },
             { kw: '手机横屏组件显隐开关', id: 'card-mc-switches' },
             { kw: '弹幕运动与定格控制', id: 'card-dm-studio' },
             { kw: '独立取景框', id: 'card-crop-box' }
         ];
 
         allCards.forEach(card => {
+            if (card.id) return;
             const headerEl = card.querySelector('.card-header');
             const headerTxt = headerEl ? headerEl.textContent : '';
             if (headerTxt.includes('起始时间与进度条控制')) {
@@ -159,8 +168,160 @@ window.switchRightTab = function (mode) {
     }
     ensureRightPanelCardIds();
 
+    /* ==========================================================================
+       ★ 0.6 右侧编辑栏卡片手风琴清爽折叠 + 直播间 5 分组筛选（高可读性 + 切换 <20ms 零卡顿）
+       ========================================================================== */
+    function setLiveSubtabFilter(groupKey) {
+        const liveCard = document.getElementById('card-dy-live-settings');
+        const subBar = document.getElementById('live-subtab-bar');
+        if (!liveCard || !subBar) return;
+        const g = groupKey || 'all';
+        subBar.querySelectorAll('.live-subtab-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-live-group') === g);
+        });
+        Array.from(liveCard.children).forEach(child => {
+            if (child.classList.contains('card-header') || child.id === 'live-subtab-bar' || child.id === 'live-dm-edit-toolbar') {
+                child.classList.remove('live-group-hidden');
+                return;
+            }
+            if (g === 'all') {
+                child.classList.remove('live-group-hidden');
+                return;
+            }
+            let itemGroup = 'host';
+            if (child.id === 'live-cfg-box-visibility' || child.id === 'live-cfg-box-welcome') {
+                itemGroup = 'vis';
+            } else if (child.id === 'live-cfg-box-gift') {
+                itemGroup = 'gift';
+            } else if (child.id === 'live-cfg-box-ai-secret' || child.id === 'live-cfg-box-danmaku' || child.querySelector('#in-live-heart-density, #in-live-dm-speed, #in-live-dm-scale')) {
+                itemGroup = 'chat';
+            }
+            child.classList.toggle('live-group-hidden', itemGroup !== g);
+        });
+    }
+    window.setLiveSubtabFilter = setLiveSubtabFilter;
+
+    function getActiveRightTabKey() {
+        if (document.getElementById('tab-btn-m-cinema')?.classList.contains('active')) return 'm-cinema';
+        if (document.getElementById('tab-btn-dy')?.classList.contains('active')) return 'dy';
+        if (document.getElementById('tab-btn-dm')?.classList.contains('active')) return 'dm';
+        return 'web';
+    }
+
+    function applyCleanFocusCardsForMode(mode) {
+        if (!rightSidebarEl) return;
+        const m = mode || getActiveRightTabKey();
+        const rt = document.getElementById('render-target');
+        const expandedIds = new Set();
+        if (m === 'm-cinema') {
+            expandedIds.add('card-mc-badge');
+            expandedIds.add('card-mc-statusbar');
+        } else if (m === 'dy') {
+            if (rt && rt.classList.contains('mode-dy-land')) {
+                expandedIds.add('card-dy-fullscreen');
+                expandedIds.add('card-dyl-switches');
+            } else if (rt && rt.classList.contains('dy-live-open')) {
+                expandedIds.add('card-dy-live-settings');
+                expandedIds.add('card-dy-statusbar');
+            } else if (rt && rt.classList.contains('dy-comment-open')) {
+                expandedIds.add('card-dy-skin');
+                expandedIds.add('card-dy-comment-studio');
+                expandedIds.add('card-dy-author');
+            } else {
+                expandedIds.add('card-dy-skin');
+                expandedIds.add('card-dy-statusbar');
+                expandedIds.add('card-dy-author');
+            }
+        } else if (m === 'dm') {
+            expandedIds.add('card-dm-studio');
+        } else {
+            expandedIds.add('card-logo-switch');
+            expandedIds.add('card-web-time');
+            expandedIds.add('card-web-text');
+        }
+        rightSidebarEl.querySelectorAll('.panel-card').forEach(card => {
+            if (!card.id) return;
+            card.classList.toggle('is-collapsed', !expandedIds.has(card.id));
+        });
+    }
+    window.applyCleanFocusCardsForMode = applyCleanFocusCardsForMode;
+
+    (function initCollapsibleSidebarCards() {
+        if (!rightSidebarEl) return;
+        rightSidebarEl.querySelectorAll('.panel-card').forEach(card => {
+            const header = card.querySelector(':scope > .card-header');
+            if (!header) return;
+            if (!header.querySelector('.card-fold-chevron')) {
+                const chev = document.createElement('span');
+                chev.className = 'card-fold-chevron';
+                chev.textContent = '▾';
+                chev.title = '点击折叠或展开此卡片';
+                header.appendChild(chev);
+            }
+            header.addEventListener('click', (e) => {
+                if (e.target && e.target.closest('button, label, input, select, a')) return;
+                card.classList.toggle('is-collapsed');
+            });
+        });
+
+        const btnFocusView = document.getElementById('btn-sidebar-focus-view');
+        const btnExpandAll = document.getElementById('btn-sidebar-expand-all');
+        if (btnFocusView) {
+            btnFocusView.addEventListener('click', () => {
+                applyCleanFocusCardsForMode(getActiveRightTabKey());
+                rightSidebarEl.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+        }
+        if (btnExpandAll) {
+            btnExpandAll.addEventListener('click', () => {
+                rightSidebarEl.querySelectorAll('.panel-card').forEach(c => c.classList.remove('is-collapsed'));
+                setLiveSubtabFilter('all');
+            });
+        }
+
+        const liveSubtabBar = document.getElementById('live-subtab-bar');
+        if (liveSubtabBar) {
+            liveSubtabBar.addEventListener('click', (e) => {
+                const btn = e.target && e.target.closest('.live-subtab-btn');
+                if (!btn) return;
+                setLiveSubtabFilter(btn.getAttribute('data-live-group') || 'all');
+            });
+        }
+
+        const rtNode = document.getElementById('render-target');
+        if (rtNode && typeof MutationObserver !== 'undefined') {
+            let prevLive = rtNode.classList.contains('dy-live-open');
+            let prevCmt = rtNode.classList.contains('dy-comment-open');
+            let prevLand = rtNode.classList.contains('mode-dy-land');
+            const rtObs = new MutationObserver(() => {
+                const nowLive = rtNode.classList.contains('dy-live-open');
+                const nowCmt = rtNode.classList.contains('dy-comment-open');
+                const nowLand = rtNode.classList.contains('mode-dy-land');
+                if (nowLive && !prevLive) {
+                    document.getElementById('card-dy-live-settings')?.classList.remove('is-collapsed');
+                    const pDy = document.getElementById('panel-dy-settings');
+                    if (pDy) pDy.classList.add('live-priority-order');
+                }
+                if (nowCmt && !prevCmt) {
+                    document.getElementById('card-dy-comment-studio')?.classList.remove('is-collapsed');
+                }
+                if (nowLand && !prevLand) {
+                    document.getElementById('card-dy-fullscreen')?.classList.remove('is-collapsed');
+                    document.getElementById('card-dyl-switches')?.classList.remove('is-collapsed');
+                }
+                prevLive = nowLive;
+                prevCmt = nowCmt;
+                prevLand = nowLand;
+            });
+            rtObs.observe(rtNode, { attributes: true, attributeFilter: ['class'] });
+        }
+
+        applyCleanFocusCardsForMode('web');
+    })();
+
     let isQaProgrammaticScroll = false;
     let qaScrollTimer = null;
+    let locateFlashTimer = null;
 
     function setActiveQuickAccessItem(targetCardId, scrollRailIntoView = true) {
         if (!qaRailList || !targetCardId) return;
@@ -168,11 +329,163 @@ window.switchRightTab = function (mode) {
         qaItems.forEach(btn => {
             const isMatch = btn.getAttribute('data-target-card') === targetCardId;
             btn.classList.toggle('active', isMatch);
+            // 直接设置快速访问栏 scrollTop，严禁调用 smooth scrollIntoView 以免打断右侧编辑栏的平滑滚动
             if (isMatch && scrollRailIntoView) {
-                btn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                const targetRailTop = Math.max(0, btn.offsetTop - (qaRailList.clientHeight / 2) + (btn.offsetHeight / 2));
+                qaRailList.scrollTop = targetRailTop;
             }
         });
     }
+
+    // ★ 全局核心：点击左侧画面任意位置 -> 右侧编辑栏立即切换对应选项卡、滑动置顶到要修改的具体输入框/区块并醒目高亮
+    window.locateSidebarControl = function (opts = {}) {
+        if (!rightSidebarEl || window.__isRestoringStorage) return;
+        const {
+            tab,
+            cardId,
+            targetSelector,
+            highlightSelector,
+            focusInput = false,
+            expandSubtitleStudio = false
+        } = opts;
+
+        isQaProgrammaticScroll = true;
+        if (qaScrollTimer) clearTimeout(qaScrollTimer);
+        qaScrollTimer = setTimeout(() => {
+            isQaProgrammaticScroll = false;
+        }, 850);
+
+        ensureRightPanelCardIds();
+
+        // 1. 切换到对应的右侧控制面板 Tab
+        if (tab && tab !== 'keep' && typeof window.switchRightTab === 'function') {
+            window.switchRightTab(tab, { preserveExpand: true });
+            if (qaModeBadge) {
+                const badgeMap = { 'dy': '竖屏社区', 'web': '电脑网页', 'm-cinema': '手机横屏', 'dm': '弹幕工坊' };
+                qaModeBadge.textContent = badgeMap[tab] || '全板块';
+            }
+        }
+
+        // 2. 若当前处于直播间模式或定位直播间设置，确保【🔴 直播间专属设置】自动排在竖屏面板最上方
+        const panelDyEl = document.getElementById('panel-dy-settings');
+        const rtEl = document.getElementById('render-target');
+        if (panelDyEl && rtEl) {
+            panelDyEl.classList.toggle('live-priority-order', rtEl.classList.contains('dy-live-open') || cardId === 'card-dy-live-settings');
+        }
+
+        // 3. 若目标是智能字幕工坊且处于折叠态，自动展开
+        if (expandSubtitleStudio || cardId === 'card-dy-subtitle') {
+            const subBody = document.getElementById('sub-studio-body');
+            const subArrow = document.getElementById('sub-collapse-arrow');
+            if (subBody && subBody.style.display === 'none') {
+                subBody.style.display = 'flex';
+                if (subArrow) subArrow.style.transform = 'rotate(180deg)';
+            }
+        }
+
+        // 4. 查找具体目标控件与所属卡片
+        let targetEl = null;
+        if (typeof targetSelector === 'string' && targetSelector) {
+            targetEl = rightSidebarEl.querySelector(targetSelector) || document.querySelector(targetSelector);
+        } else if (targetSelector && targetSelector.nodeType === 1) {
+            targetEl = targetSelector;
+        }
+
+        const cardEl = (cardId && document.getElementById(cardId))
+            || (targetEl && targetEl.closest && targetEl.closest('.panel-card'))
+            || null;
+
+        if (cardEl && cardEl.classList.contains('is-collapsed')) {
+            cardEl.classList.remove('is-collapsed');
+        }
+        if (cardEl && cardEl.id === 'card-dy-live-settings' && targetEl && targetEl !== cardEl && targetEl.closest('.live-group-hidden')) {
+            setLiveSubtabFilter('all');
+        }
+        if (targetEl && targetEl.closest) {
+            const detailsParent = targetEl.closest('details');
+            if (detailsParent && !detailsParent.open) detailsParent.open = true;
+        }
+
+        if (!targetEl && cardEl) {
+            targetEl = cardEl;
+        }
+        if (!targetEl) return;
+
+        const resolvedCardId = (cardEl && cardEl.id) || cardId;
+        if (resolvedCardId) {
+            setActiveQuickAccessItem(resolvedCardId, true);
+        }
+
+        // 确定需要高亮与置顶对齐的具体行/区块
+        let highlightEl = null;
+        if (typeof highlightSelector === 'string' && highlightSelector) {
+            highlightEl = rightSidebarEl.querySelector(highlightSelector) || document.querySelector(highlightSelector);
+        } else if (highlightSelector && highlightSelector.nodeType === 1) {
+            highlightEl = highlightSelector;
+        }
+        if (!highlightEl) {
+            if (targetEl.classList && targetEl.classList.contains('panel-card')) {
+                highlightEl = targetEl;
+            } else if (targetEl.id && /^live-cfg-box-/.test(targetEl.id)) {
+                highlightEl = targetEl;
+            } else if (targetEl.closest) {
+                highlightEl = targetEl.closest('#live-cfg-box-gift, #live-cfg-box-welcome, #live-cfg-box-danmaku, .dy-cmt-ed-card, .dm-track-card, .sub-cue-item, .form-row, .switch-tile') || targetEl;
+            } else {
+                highlightEl = targetEl;
+            }
+        }
+
+        rightSidebarEl.querySelectorAll('.panel-card.qa-card-focus-glow').forEach(c => c.classList.remove('qa-card-focus-glow'));
+        rightSidebarEl.querySelectorAll('.sidebar-locate-flash').forEach(el => el.classList.remove('sidebar-locate-flash'));
+
+        const performScrollAndGlow = () => {
+            const sideRect = rightSidebarEl.getBoundingClientRect();
+            const anchorEl = highlightEl || targetEl || cardEl;
+            if (!anchorEl) return;
+            const elRect = anchorEl.getBoundingClientRect();
+            const nextTop = Math.max(0, rightSidebarEl.scrollTop + (elRect.top - sideRect.top) - 14);
+            rightSidebarEl.scrollTo({ top: nextTop, behavior: 'smooth' });
+
+            if (cardEl) {
+                void cardEl.offsetWidth;
+                cardEl.classList.add('qa-card-focus-glow');
+            }
+            if (highlightEl && highlightEl !== cardEl) {
+                void highlightEl.offsetWidth;
+                highlightEl.classList.add('sidebar-locate-flash');
+            } else if (cardEl) {
+                const headerEl = cardEl.querySelector('.card-header') || cardEl;
+                void headerEl.offsetWidth;
+                headerEl.classList.add('sidebar-locate-flash');
+            }
+        };
+
+        requestAnimationFrame(performScrollAndGlow);
+        setTimeout(() => {
+            const sideRect = rightSidebarEl.getBoundingClientRect();
+            const anchorEl = highlightEl || targetEl || cardEl;
+            if (anchorEl) {
+                const elRect = anchorEl.getBoundingClientRect();
+                const desiredTop = Math.max(0, rightSidebarEl.scrollTop + (elRect.top - sideRect.top) - 14);
+                if (Math.abs(rightSidebarEl.scrollTop - desiredTop) > 24) {
+                    rightSidebarEl.scrollTo({ top: desiredTop, behavior: 'smooth' });
+                }
+            }
+            if (focusInput && targetEl) {
+                const focusNode = (targetEl.matches && targetEl.matches('input[type="text"], textarea, select'))
+                    ? targetEl
+                    : (targetEl.querySelector && targetEl.querySelector('input[type="text"], textarea, select'));
+                if (focusNode) {
+                    try { focusNode.focus({ preventScroll: true }); } catch (e) {}
+                }
+            }
+        }, 120);
+
+        if (locateFlashTimer) clearTimeout(locateFlashTimer);
+        locateFlashTimer = setTimeout(() => {
+            rightSidebarEl.querySelectorAll('.sidebar-locate-flash').forEach(el => el.classList.remove('sidebar-locate-flash'));
+        }, 2200);
+    };
 
     if (qaRailList && rightSidebarEl) {
         const qaItems = qaRailList.querySelectorAll('.qa-item');
@@ -272,15 +585,53 @@ window.switchRightTab = function (mode) {
     const dyAvatarImg = document.getElementById('dy-avatar-img');
     const dylDispAvatar = document.getElementById('dyl-disp-avatar');
 
-    // ★ 同步更新右侧中间作者头像、右侧最下方静态头像与全屏横屏头像（100% 实时联动）
+    // ★ 通用跨域安全头像预缓存器：将任何在线 http/https 头像预转为 Base64 data-export-src，确保 html2canvas 与 Canvas drawImage 100% 不丢头像
+    function cacheAvatarExportSafeDataUrl(imgEl, urlStr) {
+        if (!imgEl || !urlStr) return;
+        if (urlStr.startsWith('data:')) {
+            imgEl.setAttribute('data-export-src', urlStr);
+            return;
+        }
+        if (/^https?:\/\//i.test(urlStr)) {
+            fetch(urlStr, { mode: 'cors', credentials: 'omit' })
+                .then(r => (r.ok ? r.blob() : Promise.reject(new Error('avatar fetch failed'))))
+                .then(blob => new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(blob);
+                }))
+                .then(dataUrl => {
+                    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+                        imgEl.setAttribute('data-export-src', dataUrl);
+                    }
+                })
+                .catch(() => {});
+        }
+    }
+    window.cacheAvatarExportSafeDataUrl = cacheAvatarExportSafeDataUrl;
+
+    // ★ 同步更新右侧中间作者头像、右侧最下方静态头像、全屏横屏头像与直播间主播头像（100% 实时联动）
     function syncAuthorAvatarEverywhere(src, isCustom = false) {
         if (!src) return;
         if (dyAvatarImg) {
             if (dyAvatarImg.src !== src) dyAvatarImg.src = src;
             dyAvatarImg.dataset.custom = isCustom ? 'true' : 'false';
+            cacheAvatarExportSafeDataUrl(dyAvatarImg, src);
         }
-        if (dylDispAvatar && dylDispAvatar.src !== src) {
-            dylDispAvatar.src = src;
+        if (dylDispAvatar) {
+            if (dylDispAvatar.src !== src) dylDispAvatar.src = src;
+            cacheAvatarExportSafeDataUrl(dylDispAvatar, src);
+        }
+        const liveHostAvEl = document.getElementById('live-host-avatar');
+        if (liveHostAvEl) {
+            if (liveHostAvEl.src !== src) liveHostAvEl.src = src;
+            cacheAvatarExportSafeDataUrl(liveHostAvEl, src);
+        }
+        const liveMiniAvEl = document.getElementById('dy-live-follow-mini-av');
+        if (liveMiniAvEl) {
+            if (liveMiniAvEl.src !== src) liveMiniAvEl.src = src;
+            cacheAvatarExportSafeDataUrl(liveMiniAvEl, src);
         }
     }
     window.syncAuthorAvatarEverywhere = syncAuthorAvatarEverywhere;
@@ -289,49 +640,246 @@ window.switchRightTab = function (mode) {
         const avatarObs = new MutationObserver(() => {
             const curSrc = dyAvatarImg.getAttribute('src') || dyAvatarImg.src;
             if (curSrc) {
-                if (dylDispAvatar && dylDispAvatar.getAttribute('src') !== curSrc) dylDispAvatar.src = curSrc;
+                cacheAvatarExportSafeDataUrl(dyAvatarImg, curSrc);
+                if (dylDispAvatar && dylDispAvatar.getAttribute('src') !== curSrc) {
+                    dylDispAvatar.src = curSrc;
+                    cacheAvatarExportSafeDataUrl(dylDispAvatar, curSrc);
+                }
             }
         });
         avatarObs.observe(dyAvatarImg, { attributes: true, attributeFilter: ['src'] });
     }
 
-    // 默认直接使用自带的 window.LOCAL_LOGOS (Laya.png / Laya2.png)，若用户主动上传过自定义图标则优先用用户的
+    // ★ V66 品牌焕新一次性自动迁移：清理旧版残留自定义图标缓存，确保所有浏览器打开即 100% 呈现最新 SuSu 官方图片 Logo
+    if (localStorage.getItem('LAYA_TO_SUSU_LOGO_V66') !== '1') {
+        localStorage.removeItem('LAYA_CUSTOM_LOGO_1');
+        localStorage.removeItem('LAYA_CUSTOM_LOGO_2');
+        localStorage.setItem('LAYA_TO_SUSU_LOGO_V66', '1');
+    }
+
+    // 默认直接使用自带的 window.LOCAL_LOGOS (SuSu.png / Laya.png / Laya2.png)，若用户主动上传过自定义图标则优先用用户的
     const customLogoDB = {
-        'Laya.png': localStorage.getItem('LAYA_CUSTOM_LOGO_1') || (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya.png']) || 'Laya.png',
-        'Laya2.png': localStorage.getItem('LAYA_CUSTOM_LOGO_2') || (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya2.png']) || 'Laya2.png'
+        'SuSu.png': localStorage.getItem('LAYA_CUSTOM_LOGO_2') || (window.LOCAL_LOGOS && window.LOCAL_LOGOS['SuSu.png']) || 'SuSu.png',
+        'Laya.png': localStorage.getItem('LAYA_CUSTOM_LOGO_1') || (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya.png']) || 'SuSu.png',
+        'Laya2.png': localStorage.getItem('LAYA_CUSTOM_LOGO_2') || (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya2.png']) || 'SuSu.png',
+        'custom_sb': localStorage.getItem('LAYA_CUSTOM_SB_ICON') || ''
     };
+
+    const logoFastThumbCache = new Map();
+    const sbSyntheticBadgeCache = new Map();
+
+    const SB_LAYA_PRESET_META = [
+        { key: 'Laya2.png', shortLabel: '官方图标', fullLabel: '🔵 SuSu 官方图标' },
+        { key: 'Laya.png', shortLabel: '备用图标', fullLabel: '💠 SuSu 备用图标' },
+        { key: 'laya-mono-white', shortLabel: '纯白标', fullLabel: '🤍 SuSu 极简纯白通知标' },
+        { key: 'laya-blue', shortLabel: '电光蓝', fullLabel: '💠 SuSu 霓虹电光蓝标' },
+        { key: 'laya-gold', shortLabel: '黑金标', fullLabel: '🟡 SuSu 尊享黑金标' },
+        { key: 'laya-pink', shortLabel: '绯红标', fullLabel: '💗 SuSu 绯红直播标' },
+        { key: 'laya-bell', shortLabel: '铃铛标', fullLabel: '🔔 SuSu 消息铃铛角标' },
+        { key: 'custom', shortLabel: '自定义', fullLabel: '📁 自定义上传小图标' }
+    ];
+
+    function drawRoundedRectPath(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+    }
+
+    function buildSyntheticSbBadgeDataUrl(styleKey) {
+        if (sbSyntheticBadgeCache.has(styleKey)) return sbSyntheticBadgeCache.get(styleKey);
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 64;
+        const cx = c.getContext('2d');
+        if (!cx) return '';
+
+        if (styleKey === 'laya-mono-white') {
+            drawRoundedRectPath(cx, 6, 6, 52, 52, 14);
+            cx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+            cx.fill();
+            cx.globalCompositeOperation = 'destination-out';
+            cx.fillStyle = '#000';
+            cx.font = '900 36px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+            cx.textAlign = 'center';
+            cx.textBaseline = 'middle';
+            cx.fillText('S', 32, 34);
+            cx.globalCompositeOperation = 'source-over';
+        } else if (styleKey === 'laya-blue') {
+            const g = cx.createLinearGradient(6, 6, 58, 58);
+            g.addColorStop(0, '#38bdf8');
+            g.addColorStop(1, '#2563eb');
+            drawRoundedRectPath(cx, 5, 5, 54, 54, 15);
+            cx.fillStyle = g;
+            cx.fill();
+            cx.fillStyle = '#ffffff';
+            cx.font = '900 36px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+            cx.textAlign = 'center';
+            cx.textBaseline = 'middle';
+            cx.fillText('S', 32, 34);
+        } else if (styleKey === 'laya-gold') {
+            drawRoundedRectPath(cx, 5, 5, 54, 54, 15);
+            cx.fillStyle = '#18181b';
+            cx.fill();
+            cx.lineWidth = 3.5;
+            cx.strokeStyle = '#fbbf24';
+            cx.stroke();
+            const gg = cx.createLinearGradient(16, 14, 48, 50);
+            gg.addColorStop(0, '#fef08a');
+            gg.addColorStop(1, '#f59e0b');
+            cx.fillStyle = gg;
+            cx.font = '900 36px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+            cx.textAlign = 'center';
+            cx.textBaseline = 'middle';
+            cx.fillText('S', 32, 34);
+        } else if (styleKey === 'laya-pink') {
+            const gp = cx.createLinearGradient(6, 6, 58, 58);
+            gp.addColorStop(0, '#fb7185');
+            gp.addColorStop(1, '#e11d48');
+            drawRoundedRectPath(cx, 5, 5, 54, 54, 15);
+            cx.fillStyle = gp;
+            cx.fill();
+            cx.save();
+            cx.translate(32, 33);
+            cx.scale(1.55, 1.55);
+            cx.beginPath();
+            cx.moveTo(0, 8.8);
+            cx.bezierCurveTo(-6.4, 3.2, -9.6, 0.3, -9.6, -3.45);
+            cx.bezierCurveTo(-9.6, -6.35, -7.35, -8.6, -4.45, -8.6);
+            cx.bezierCurveTo(-2.83, -8.6, -1.27, -7.84, 0, -6.62);
+            cx.bezierCurveTo(1.27, -7.84, 2.83, -8.6, 4.45, -8.6);
+            cx.bezierCurveTo(7.35, -8.6, 9.6, -6.35, 9.6, -3.45);
+            cx.bezierCurveTo(9.6, 0.3, 6.4, 3.2, 0, 8.8);
+            cx.closePath();
+            cx.fillStyle = '#ffffff';
+            cx.fill();
+            cx.restore();
+        } else if (styleKey === 'laya-bell') {
+            cx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+            cx.beginPath();
+            cx.arc(31, 12, 4, 0, Math.PI * 2);
+            cx.fill();
+            cx.beginPath();
+            cx.moveTo(31, 14);
+            cx.bezierCurveTo(19, 14, 15, 23, 15, 35);
+            cx.lineTo(10, 43);
+            cx.lineTo(52, 43);
+            cx.lineTo(47, 35);
+            cx.bezierCurveTo(47, 23, 43, 14, 31, 14);
+            cx.closePath();
+            cx.fill();
+            cx.beginPath();
+            cx.arc(31, 48, 6, 0, Math.PI);
+            cx.fill();
+            cx.beginPath();
+            cx.arc(46, 18, 9.5, 0, Math.PI * 2);
+            cx.fillStyle = '#a855f7';
+            cx.fill();
+            cx.lineWidth = 2.5;
+            cx.strokeStyle = '#ffffff';
+            cx.stroke();
+        }
+
+        const out = c.toDataURL('image/png');
+        sbSyntheticBadgeCache.set(styleKey, out);
+        return out;
+    }
 
     function getActiveLogoSrc(logoKey) {
         return customLogoDB[logoKey] || (window.LOCAL_LOGOS && window.LOCAL_LOGOS[logoKey]) || logoKey;
     }
 
+    function getFastPreviewLogoSrc(logoKey) {
+        const fullSrc = getActiveLogoSrc(logoKey);
+        if (logoFastThumbCache.has(fullSrc)) {
+            return logoFastThumbCache.get(fullSrc);
+        }
+        if (typeof fullSrc === 'string' && fullSrc.startsWith('data:image/') && fullSrc.length > 40000) {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const c = document.createElement('canvas');
+                    c.width = 72;
+                    c.height = 72;
+                    const cx = c.getContext('2d');
+                    cx.imageSmoothingEnabled = true;
+                    cx.imageSmoothingQuality = 'high';
+                    cx.drawImage(img, 0, 0, 72, 72);
+                    const thumb = c.toDataURL('image/webp', 0.92);
+                    logoFastThumbCache.set(fullSrc, thumb);
+                    ['header-brand-logo', 'player-mini-logo', 'm-brand-logo', 'dy-lf-wm-logo', 'dy-featured-logo-img', 'live-laya-mini-logo', 'dy-sb-laya-icon', 'm-sb-laya-icon', 'dyl-sb-laya-icon'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if (el && el.getAttribute('src') === fullSrc) {
+                            el.src = thumb;
+                        }
+                    });
+                } catch (_e) {}
+            };
+            img.src = fullSrc;
+        }
+        return fullSrc;
+    }
+
+    function getStatusBarLayaIconSrc(styleKey, forExport = false) {
+        const k = styleKey || 'Laya2.png';
+        if (k === 'SuSu.png' || k === 'Laya.png' || k === 'Laya2.png') {
+            return forExport ? getActiveLogoSrc(k) : getFastPreviewLogoSrc(k);
+        }
+        if (k === 'custom') {
+            if (customLogoDB['custom_sb']) return customLogoDB['custom_sb'];
+            return forExport ? getActiveLogoSrc('Laya2.png') : getFastPreviewLogoSrc('Laya2.png');
+        }
+        const badge = buildSyntheticSbBadgeDataUrl(k);
+        return badge || (forExport ? getActiveLogoSrc('Laya2.png') : getFastPreviewLogoSrc('Laya2.png'));
+    }
+    window.getStatusBarLayaIconSrc = getStatusBarLayaIconSrc;
+
     function applyLogoVersion(logoKey, shouldSave = true) {
         const realSrc = getActiveLogoSrc(logoKey);
+        const fastSrc = getFastPreviewLogoSrc(logoKey);
 
         if (headerBrandLogo) {
-            headerBrandLogo.src = realSrc;
+            headerBrandLogo.src = fastSrc;
             headerBrandLogo.style.display = 'block';
         }
-        if (playerMiniLogo) playerMiniLogo.src = realSrc;
-        if (mBrandLogo) mBrandLogo.src = realSrc;
-        if (dyLfWmLogo) dyLfWmLogo.src = realSrc;
+        if (playerMiniLogo) playerMiniLogo.src = fastSrc;
+        if (mBrandLogo) mBrandLogo.src = fastSrc;
+        if (dyLfWmLogo) dyLfWmLogo.src = fastSrc;
         const dyFeaturedLogoImg = document.getElementById('dy-featured-logo-img');
-        if (dyFeaturedLogoImg) dyFeaturedLogoImg.src = realSrc;
+        if (dyFeaturedLogoImg) dyFeaturedLogoImg.src = fastSrc;
+        const liveLayaMiniLogo = document.getElementById('live-laya-mini-logo');
+        if (liveLayaMiniLogo) liveLayaMiniLogo.src = getFastPreviewLogoSrc('Laya2.png');
+        const selDySbLayaLogoEl = document.getElementById('sel-dy-sb-laya-logo');
+        const curSbKey = selDySbLayaLogoEl ? selDySbLayaLogoEl.value : 'Laya2.png';
+        const curSbSrc = getStatusBarLayaIconSrc(curSbKey, false);
+        ['dy-sb-laya-icon', 'm-sb-laya-icon', 'dyl-sb-laya-icon'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el && el.getAttribute('src') !== curSbSrc) el.src = curSbSrc;
+        });
 
         // 手机竖屏头像、右下角黑胶唱片头像与全屏横屏头像如果没单独上传过其他人物头像，同步使用当前自带蓝/紫 Logo
         if (dyAvatarImg && (!dyAvatarImg.dataset.custom || dyAvatarImg.dataset.custom === 'false')) {
-            syncAuthorAvatarEverywhere(realSrc, false);
+            syncAuthorAvatarEverywhere(fastSrc, false);
         }
         if (shouldSave && typeof triggerSaveStorage === 'function') triggerSaveStorage();
     }
 
-    // 页面启动立即装载自带默认 Logo，无需任何手动上传
-    applyLogoVersion(selLogoVersion ? selLogoVersion.value : 'Laya.png', false);
+    // 页面启动立即装载自带默认紫色 Logo (Laya2.png)，无需任何手动上传
+    applyLogoVersion(selLogoVersion ? selLogoVersion.value : 'Laya2.png', false);
 
     if (selLogoVersion) {
         selLogoVersion.addEventListener('change', (e) => {
-            applyLogoVersion(e.target.value);
-            window.showToast(e.target.value === 'Laya2.png' ? '🟣 已切换为：自带紫色图标 (Laya2.png)' : '🔵 已切换为：自带蓝色图标 (Laya.png)');
+            const nextVer = e.target.value;
+            const sbSel = document.getElementById('sel-dy-sb-laya-logo');
+            if (sbSel && (nextVer === 'Laya2.png' || nextVer === 'Laya.png') && !window.__isRestoringStorage) {
+                sbSel.value = nextVer;
+                if (typeof renderDyStatusBar === 'function') renderDyStatusBar();
+            }
+            applyLogoVersion(nextVer);
+            window.showToast(nextVer === 'Laya2.png' ? '🔵 已切换为：自带 SuSu 官方图标' : '💠 已切换为：自带 SuSu 备用图标');
         });
     }
 
@@ -342,10 +890,12 @@ window.switchRightTab = function (mode) {
             if (!file) return;
             const reader = new FileReader();
             reader.onload = (evt) => {
+                logoFastThumbCache.clear();
                 customLogoDB['Laya.png'] = evt.target.result;
                 localStorage.setItem('LAYA_CUSTOM_LOGO_1', evt.target.result);
                 if (selLogoVersion) selLogoVersion.value = 'Laya.png';
                 applyLogoVersion('Laya.png');
+                if (typeof renderDyStatusBar === 'function') renderDyStatusBar();
                 window.showToast('✅ 已替换为你自定义的蓝色 Logo！');
             };
             reader.readAsDataURL(file);
@@ -359,10 +909,12 @@ window.switchRightTab = function (mode) {
             if (!file) return;
             const reader = new FileReader();
             reader.onload = (evt) => {
+                logoFastThumbCache.clear();
                 customLogoDB['Laya2.png'] = evt.target.result;
                 localStorage.setItem('LAYA_CUSTOM_LOGO_2', evt.target.result);
                 if (selLogoVersion) selLogoVersion.value = 'Laya2.png';
                 applyLogoVersion('Laya2.png');
+                if (typeof renderDyStatusBar === 'function') renderDyStatusBar();
                 window.showToast('✅ 已替换为你自定义的紫色 Logo！');
             };
             reader.readAsDataURL(file);
@@ -372,12 +924,15 @@ window.switchRightTab = function (mode) {
     // 一键恢复系统自带的 Laya.png / Laya2.png
     if (btnResetBuiltinLogo) {
         btnResetBuiltinLogo.addEventListener('click', () => {
+            logoFastThumbCache.clear();
             localStorage.removeItem('LAYA_CUSTOM_LOGO_1');
             localStorage.removeItem('LAYA_CUSTOM_LOGO_2');
-            customLogoDB['Laya.png'] = (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya.png']) || 'Laya.png';
-            customLogoDB['Laya2.png'] = (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya2.png']) || 'Laya2.png';
-            applyLogoVersion(selLogoVersion ? selLogoVersion.value : 'Laya.png');
-            window.showToast('✨ 已恢复系统自带的官方 Logo 图标！');
+            customLogoDB['SuSu.png'] = (window.LOCAL_LOGOS && window.LOCAL_LOGOS['SuSu.png']) || 'SuSu.png';
+            customLogoDB['Laya.png'] = (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya.png']) || 'SuSu.png';
+            customLogoDB['Laya2.png'] = (window.LOCAL_LOGOS && window.LOCAL_LOGOS['Laya2.png']) || 'SuSu.png';
+            applyLogoVersion(selLogoVersion ? selLogoVersion.value : 'Laya2.png');
+            if (typeof renderDyStatusBar === 'function') renderDyStatusBar();
+            window.showToast('✨ 已恢复系统自带的 SuSu 官方图标！');
         });
     }
 
@@ -479,13 +1034,15 @@ window.switchRightTab = function (mode) {
 
     if (mBtnVol) {
         mBtnVol.addEventListener('click', () => {
-            const previewVideo = document.getElementById('preview-video');
-            if (previewVideo && window.PlayerEngine.isVideoMode) {
-                previewVideo.muted = !previewVideo.muted;
-                window.showToast(previewVideo.muted ? '🔇 视频已静音' : '🔊 视频原声已开启');
-            } else {
-                window.showToast('🔊 音量控制');
-            }
+            const pct = (window.PlayerEngine && typeof window.PlayerEngine.getVolume === 'function')
+                ? Math.round(window.PlayerEngine.getVolume() * 100)
+                : 100;
+            const isUserMuted = (window.PlayerEngine && typeof window.PlayerEngine.isUserMuted === 'function')
+                ? window.PlayerEngine.isUserMuted()
+                : false;
+            window.showToast(isUserMuted
+                ? '🔇 当前已静音（请点击下方时间轴右侧静音按键恢复声音）'
+                : `🔊 视频原声常开中（当前音量 ${pct}% · 移至画面右侧细条可拖动调音量，仅时间轴右侧静音键可静音）`);
         });
     }
 
@@ -609,16 +1166,22 @@ window.switchRightTab = function (mode) {
     const inCustomSec = document.getElementById('in-custom-sec');
     if (selRecordSec && inCustomSec) {
         selRecordSec.addEventListener('change', (e) => {
+            if (window.__isRestoringStorage) return;
             const isCustom = (e.target.value === 'custom');
             inCustomSec.style.display = isCustom ? 'inline-block' : 'none';
+            if (isCustom && window.PlayerEngine && window.PlayerEngine.isVideoMode && typeof window.PlayerEngine.getTrimRange === 'function') {
+                const curClipDur = Math.max(0.5, Math.round(window.PlayerEngine.getTrimRange().duration * 10) / 10);
+                inCustomSec.value = String(curClipDur);
+            }
             const sec = isCustom ? (parseFloat(inCustomSec.value) || 10) : (parseFloat(e.target.value) || 10);
             if (window.PlayerEngine && typeof window.PlayerEngine.applyDropdownDuration === 'function') {
                 window.PlayerEngine.applyDropdownDuration(sec);
             }
         });
         inCustomSec.addEventListener('input', () => {
+            if (window.__isRestoringStorage) return;
             const sec = parseFloat(inCustomSec.value);
-            if (sec >= 1 && window.PlayerEngine && typeof window.PlayerEngine.applyDropdownDuration === 'function') {
+            if (sec >= 0.5 && window.PlayerEngine && typeof window.PlayerEngine.applyDropdownDuration === 'function') {
                 window.PlayerEngine.applyDropdownDuration(sec);
             }
         });
@@ -641,7 +1204,7 @@ window.switchRightTab = function (mode) {
     }
 
     const dispBotRes = document.getElementById('disp-bot-res');
-    const resOptions = ['原畫 1080P 60幀 ▾', 'Laya 藍光 4K ▾', '4K 120P 極致 ▾', '超清 720P ▾'];
+    const resOptions = ['原畫 1080P 60幀 ▾', 'SuSu 藍光 4K ▾', '4K 120P 極致 ▾', '超清 720P ▾'];
     let resIdx = 0;
     if (dispBotRes) {
         dispBotRes.addEventListener('click', () => {
@@ -658,10 +1221,21 @@ window.switchRightTab = function (mode) {
     if (dyBtnLike && dySvgLike) {
         dyBtnLike.addEventListener('click', () => {
             isLiked = !isLiked;
-            dySvgLike.setAttribute('fill', isLiked ? '#fe2c55' : '#ffffff');
-            dyBtnLike.style.transform = 'scale(1.2)';
-            setTimeout(() => { dyBtnLike.style.transform = 'scale(1)'; }, 150);
-            window.showToast(isLiked ? '❤️ 已点赞' : '已取消点赞');
+            dyBtnLike.classList.toggle('liked', isLiked);
+            const isDayNow = !!(renderTarget && renderTarget.classList.contains('theme-light'));
+            dySvgLike.setAttribute('fill', isLiked ? '#fe2c55' : (isDayNow ? '#1f2329' : '#ffffff'));
+            dyBtnLike.classList.remove('like-bounce-anim');
+            void dyBtnLike.offsetWidth;
+            dyBtnLike.classList.add('like-bounce-anim');
+            const dyValLikesEl = document.getElementById('dy-val-likes');
+            if (dyValLikesEl) {
+                const rawTxt = dyValLikesEl.textContent.trim();
+                if (/^\d+$/.test(rawTxt)) {
+                    const n = parseInt(rawTxt, 10);
+                    dyValLikesEl.textContent = String(isLiked ? (n + 1) : Math.max(0, n - 1));
+                }
+            }
+            window.showToast(isLiked ? '已点赞' : '已取消点赞');
         });
     }
 
@@ -754,40 +1328,441 @@ window.switchRightTab = function (mode) {
         });
     }
 
-    // 繁体中文昵称 (台/港/马风格) + 英文昵称 混合池
-    const NICKNAME_POOL = [
-        'Chloe_tw', 'Kevin.88', 'Jason_HK', '阿傑Jay', '子瑜✨',
-        '林小柔', 'Mia_chen', 'Alex_W', '半糖去冰🧋', '夜貓子Owl',
-        'Ethan_Lin', '微風信義', 'Sophia.L', '台北小辣椒🌶️', 'Lucas_MY',
-        '港島妹妹', 'Olivia_99', 'Kuala_阿豪', 'Ryan_Tpe', '忠孝東路走九遍',
-        '貓空看星星', 'abella.vibes', '旺角卡門', '珍奶要波霸', 'Daniel_K',
-        '小確幸🌸', 'Leo_studio', '深夜食堂🍜', 'Vivian.c', '西門町阿翔',
-        '維多利亞港的風', 'Marcus_852', '星際漫遊者', '萱萱_tw', '建宏_TPE',
-        '芷晴_hk', '宇軒.my', 'Amber_Lin', '家豪_888', '心凌Cyndi✨'
+    // ★ 海外华人真实用户繁体中文/中英混搭昵称大词库（严格按 85%+ 海外华人男性用户 + ~15% 女性用户构成，配合 Gemini Flash AI 实时生成与全历史查重守卫）
+    const OVERSEAS_MALE_NICKNAME_POOL = [
+        '溫哥華老陳', '洛杉磯阿豪', '多倫多老吳', '墨爾本大衛', '悉尼唐人街阿強', '舊金山阿凱', '紐約Kevin陳', '西雅圖老林',
+        '新加坡阿杰', '吉隆坡家豪', '芝加哥Leo', '休斯頓老張', '布里斯班阿翔', '法蘭克福老周', '馬德里阿偉', '加州陽光Eric',
+        '灣區工程師阿哲', '布魯克林阿Ken', '帕羅奧圖Alex', '聖荷西老王', '拉斯維加斯阿龍', '列治文老饕陳哥', '本拿比小陳', '士嘉堡老劉',
+        '卡爾加里老鄭', '渥太華Daniel', '墨爾本BoxHill小周', '阿德萊德老許', '堪培拉小趙', '奧克蘭北岸阿明', '倫敦Soho阿杰', '曼徹斯特老高',
+        '牛津小胡', '都柏林阿森', '東京新宿老李', '橫濱海風Ryan', '沖繩潛水員阿凱', '新加坡烏節路阿文', '裕廊東老林', '檳城老街阿輝',
+        '新山阿K', '古晉小陳', '曼谷通羅阿杰', '台北大安老陳', '西門町阿翔', '台中逢甲阿宏', '高雄駁二志豪', '竹科工程師建宏',
+        '宜蘭民宿陳老闆', '墾丁衝浪阿哲', '九龍塘老陳', '沙田阿軒', '澳門氹仔老周', 'Kevin_Lin88', 'Jason_HK852', '阿傑Jay_MY',
+        'Alex_Wong', 'Ethan_Lin', 'Lucas_MY', 'Kuala_阿豪', 'Ryan_Tpe', 'Daniel_Kuo', 'Leo_Chen', 'Marcus_852',
+        '建宏_TPE', '宇軒_MY', '家豪_888', '硅谷搬磚阿偉', '邁阿密海灘阿豪', '亞特蘭大老蘇', '達拉斯牛仔阿K', '費城老街阿明',
+        '夏威夷衝浪阿杰', '陽光海岸阿哲', '格拉斯哥老林', '貝爾法斯特阿強', '里昂老陳', '慕尼黑阿豪', '馬德里阿杰', '波爾圖老吳',
+        '華沙老城阿森', '富士山下的阿凱', '神戶老饕張哥', '釜山海雲台阿豪', '東海岸騎行阿杰', '武吉免登阿強', '雅加達老城阿明', '約翰內斯堡老陳',
+        '聖保羅華人街阿豪', '法拉盛老趙', '皇后區阿斌', '長島老孫', '新澤西David王', '波士頓阿誠', '爾灣張先生', '聖蓋博老黃',
+        '羅蘭崗阿峰', '蒙市老蔡', '阿罕布拉小鄭', '庫比蒂諾碼農老徐', '佛利蒙阿鵬', '奧斯汀工程師Ken', '西雅圖貝爾維尤老郭', '波特蘭阿毅',
+        '溫哥華本拿比阿良', '高貴林老潘', '素里阿興', '維多利亞港老梁', '多倫多北約克阿俊', '萬錦老鄧', '密西沙加Eric黃', '滑鐵盧阿博',
+        '蒙特利爾老何', '埃德蒙頓阿軍', '溫尼伯老唐', '悉尼車士活阿威', '帕拉馬塔老馮', '赫斯特維爾阿昌', '墨爾本Glen老宋', '唐卡斯特阿東',
+        '黃金海岸衝浪阿泰', '珀斯老謝', '奧克蘭東區老盧', '基督城阿澤', '惠靈頓老范', '倫敦金絲雀碼頭Ray', '伯明翰阿坤', '利物浦老曹',
+        '愛丁堡阿駿', '劍橋博後老韓', '曼城阿添', '巴黎十三區老林', '米蘭華人街阿勇', '巴塞羅那老石', '柏林阿康', '杜塞爾多夫老沈',
+        '阿姆斯特丹阿耀', '蘇黎世老方', '維也納阿倫', '東京池袋老馬', '上野阿浩', '橫濱中華街老董', '大阪難波阿信', '名古屋老丁',
+        '福岡阿剛', '札幌老白', '首爾大林洞老金', '仁川阿柱', '新加坡大巴窯阿順', '勿洛老楊', '武吉知馬Victor', '樟宜阿成',
+        '吉隆坡甲洞阿發', '蕉賴老廖', '八打靈再也Kelvin', '蒲種阿賢', '巴生肉骨茶老吳', '怡保阿華', '馬六甲老鍾', '新山MountAustin阿豪',
+        '亞庇阿忠', '詩巫老江', '台北內湖工程師阿凱', '板橋老游', '新店阿瑋', '中和老彭', '桃園青埔阿智', '新竹竹北Ray',
+        '台中西屯阿慶', '台南安平老邱', '高雄左營阿仁', '基隆老簡', '香港觀塘阿朗', '荃灣老麥', '元朗阿熙', '將軍澳Kelvin',
+        '大埔老譚', '屯門阿昇', '北角老莫', '西環Bosco', '深水埗輝哥', '旺角阿迪', '志豪_TW', '冠宇_886',
+        '柏翰_TPE', '承恩_CA', '俊傑_LA', '偉倫_SG', '明哲_NY', '子軒_AU', '浩然_UK', '振華_MY',
+        '博文_TOR', '家瑋_VAN', '宗翰_TW', '彥廷_886', '哲瑋_SF', '敬軒_HK', '卓然_MEL', '國棟_SYD'
     ];
-    // 全繁体真实口语化评论词池（彻底去除生硬的「每句文案+末尾表情包」假模板，还原真实网友自然留言）
+    const OVERSEAS_FEMALE_NICKNAME_POOL = [
+        '多倫多Sandy', '倫敦Chloé', '奧克蘭Mia', '台北林小柔', '爾灣林太太', '溫哥華阿May', '密西沙加Grace', '大阪心齋橋阿欣',
+        '台北信義區小柔', '銅鑼灣阿詩', 'Chloe_tw', 'Mia_chen', 'Sophia.L', 'Olivia_99', 'Vivian_HK', '萱萱_tw',
+        '芷晴_hk', 'Amber_Lin', '銀座下午茶Sophia', '金澤小雅', '溫哥華小鹿', '墨爾本Cathy', '悉尼小敏', '新加坡Rachel',
+        '吉隆坡嘉欣', '西雅圖Jenny', '法拉盛小魚', '東京小夏', '九龍塘阿欣', '台中曉雯'
+    ];
+    // 兼容旧引用：主池保持约 86% 海外华人男性 + 14% 海外华人女性混合排布
+    const NICKNAME_POOL = [];
+    (function buildWeightedMainPool() {
+        let mIdx = 0, fIdx = 0;
+        while (mIdx < OVERSEAS_MALE_NICKNAME_POOL.length || fIdx < OVERSEAS_FEMALE_NICKNAME_POOL.length) {
+            for (let k = 0; k < 6 && mIdx < OVERSEAS_MALE_NICKNAME_POOL.length; k++) {
+                NICKNAME_POOL.push(OVERSEAS_MALE_NICKNAME_POOL[mIdx++]);
+            }
+            if (fIdx < OVERSEAS_FEMALE_NICKNAME_POOL.length) {
+                NICKNAME_POOL.push(OVERSEAS_FEMALE_NICKNAME_POOL[fIdx++]);
+            }
+        }
+    })();
+
+    const FEMALE_NICK_HINT_REGEX = /(小鹿|小柔|小魚|小夏|小敏|小雅|阿欣|阿詩|阿May|太太|少女|小貓|姐姐|妹妹|公主|甜豆|萱萱|芷晴|嘉欣|曉雯|心凌|子瑜|Sandy|Chloé|Chloe|Mia|Grace|Sophia|Olivia|Vivian|Amber|Cathy|Rachel|Jenny|Kiki)/i;
+    function isLikelyFemaleNickname(nick) {
+        return FEMALE_NICK_HINT_REGEX.test(String(nick || ''));
+    }
+    window.__isLikelyFemaleNickname = isLikelyFemaleNickname;
+
+    function normalizeIdentityGuardKey(rawStr) {
+        return String(rawStr || '')
+            .trim()
+            .toLowerCase()
+            .replace(/[\s·._\-—()（）【】\[\]「」『』:：,，。！？!?~～]+/g, '');
+    }
+
+    // 动态海外华人男/女用户网名合成兜底器（支持超过 25,000+ 自然组合，零机械尾号，确保连续生成上千条也 100% 真实不重名）
+    const _DYN_OVERSEAS_CITIES = ['溫哥華', '多倫多', '洛杉磯', '法拉盛', '灣區', '西雅圖', '休斯頓', '芝加哥', '波士頓', '爾灣', '墨爾本', '悉尼', '布里斯班', '奧克蘭', '新加坡', '吉隆坡', '新山', '檳城', '怡保', '九龍', '沙田', '觀塘', '銅鑼灣', '台北', '新北', '台中', '台南', '高雄', '新竹', '倫敦', '曼城', '東京', '大阪', '橫濱'];
+    const _DYN_MALE_SCENES = ['', '老街', '夜跑', '海邊', '工程師', '老饕', '夜貓', '釣魚佬', '咖啡控', '下班路', '唐人街', '碼頭', '山景', '騎行', '健身'];
+    const _DYN_MALE_ROLES = ['老陳', '老林', '老張', '老王', '老周', '老吳', '老劉', '老黃', '老鄭', '老許', '老趙', '老孫', '老郭', '老何', '老馬', '阿豪', '阿凱', '阿杰', '阿強', '阿偉', '阿明', '阿輝', '阿軒', '阿宏', '阿哲', '阿良', '阿俊', '阿威', '阿峰', '志豪', '家豪', '建宏', '冠宇', '俊傑', '柏翰', '承恩', 'Kevin', 'Jason', 'Eric', 'Alex', 'Ryan', 'Daniel', 'Marcus', 'Leo', 'Ken', 'David', 'Victor', 'Ray'];
+    const _DYN_CITY_CODES = ['YVR', 'YYZ', 'LAX', 'NYC', 'SFO', 'SEA', 'MEL', 'SYD', 'AKL', 'SIN', 'KUL', 'HKG', 'TPE', 'KHH', 'LON', 'TYO'];
+    const _DYN_FEMALE_ROLES = ['小柔', '小魚', '小夏', '小敏', '小雅', '小鹿', '阿欣', '阿詩', '阿May', '萱萱', '芷晴', '嘉欣', '曉雯', 'Sandy', 'Chloe', 'Mia', 'Grace', 'Sophia', 'Vivian', 'Amber', 'Cathy', 'Rachel', 'Jenny'];
+    let _dynNickSeq = Math.floor(Math.random() * 900) + 100;
+    function synthesizeFreshOverseasMaleNick(avoidNormSet) {
+        for (let attempt = 0; attempt < 320; attempt++) {
+            const c = _DYN_OVERSEAS_CITIES[(attempt * 7 + _dynNickSeq) % _DYN_OVERSEAS_CITIES.length];
+            const s = _DYN_MALE_SCENES[(attempt * 5 + _dynNickSeq) % _DYN_MALE_SCENES.length];
+            const r = _DYN_MALE_ROLES[(attempt * 13 + _dynNickSeq) % _DYN_MALE_ROLES.length];
+            const code = _DYN_CITY_CODES[(attempt * 11 + _dynNickSeq) % _DYN_CITY_CODES.length];
+            _dynNickSeq++;
+            const style = attempt % 3;
+            const cand = style === 0
+                ? `${c}${s}${r}`
+                : (style === 1 ? `${r}_${code}` : `${c}${r}`);
+            if (isLikelyFemaleNickname(cand)) continue;
+            const k = normalizeIdentityGuardKey(cand);
+            if (k && (!avoidNormSet || !avoidNormSet.has(k))) return cand;
+        }
+        _dynNickSeq++;
+        return `溫哥華阿豪_${_dynNickSeq}`;
+    }
+    function synthesizeFreshOverseasFemaleNick(avoidNormSet) {
+        for (let attempt = 0; attempt < 180; attempt++) {
+            const c = _DYN_OVERSEAS_CITIES[(attempt * 9 + _dynNickSeq) % _DYN_OVERSEAS_CITIES.length];
+            const f = _DYN_FEMALE_ROLES[(attempt * 7 + _dynNickSeq) % _DYN_FEMALE_ROLES.length];
+            const code = _DYN_CITY_CODES[(attempt * 5 + _dynNickSeq) % _DYN_CITY_CODES.length];
+            _dynNickSeq++;
+            const cand = (attempt % 2 === 0) ? `${c}${f}` : `${f}_${code}`;
+            const k = normalizeIdentityGuardKey(cand);
+            if (k && (!avoidNormSet || !avoidNormSet.has(k))) return cand;
+        }
+        _dynNickSeq++;
+        return `溫哥華小柔_${_dynNickSeq}`;
+    }
+
+    /* ==========================================================================
+       ★ 问题五升级：全历史昵称 & 弹幕文案查重守卫（85%+ 海外华人男性占比 + AI 生成强校验不重复）
+       ========================================================================== */
+    const USED_NICKNAMES_STORAGE_KEY = 'LAYA_USED_NICKNAMES_GUARD_V2';
+    const USED_DANMAKU_TEXT_STORAGE_KEY = 'LAYA_USED_DANMAKU_GUARD_V2';
+    const USED_AVATARS_STORAGE_KEY = 'LAYA_USED_AVATARS_V1';
+    const AI_NICKNAMES_CACHE_KEY = 'LAYA_AI_OVERSEAS_NICKNAMES_V2';
+    const DYNAMIC_AVATARS_CACHE_KEY = 'LAYA_DYNAMIC_ASIAN_AVATARS_V1';
+    const DEVICE_FINGERPRINT_SEED_KEY = 'LAYA_DEVICE_SHARD_SEED_V1';
+
+    function getDeviceFingerprintShardOffset(poolLength = 300) {
+        try {
+            let savedSeed = parseInt(localStorage.getItem(DEVICE_FINGERPRINT_SEED_KEY) || '0', 10);
+            if (!savedSeed || isNaN(savedSeed)) {
+                const rawFp = [
+                    navigator.userAgent || '',
+                    navigator.language || '',
+                    (screen ? `${screen.width}x${screen.height}x${screen.colorDepth}` : ''),
+                    (Intl && Intl.DateTimeFormat ? (Intl.DateTimeFormat().resolvedOptions().timeZone || '') : ''),
+                    String(navigator.hardwareConcurrency || 4),
+                    String(Math.floor(Math.random() * 1000000))
+                ].join('|');
+                let h = 2166136261;
+                for (let i = 0; i < rawFp.length; i++) {
+                    h ^= rawFp.charCodeAt(i);
+                    h = Math.imul(h, 16777619);
+                }
+                savedSeed = Math.abs(h >>> 0) || 13579;
+                localStorage.setItem(DEVICE_FINGERPRINT_SEED_KEY, String(savedSeed));
+            }
+            const ipBonus = window.__clientIpShardHash || 0;
+            return (savedSeed + ipBonus) % Math.max(1, poolLength);
+        } catch (e) {
+            return Math.floor(Math.random() * Math.max(1, poolLength));
+        }
+    }
+
+    function loadUsedSetFromStorage(key) {
+        try {
+            const arr = JSON.parse(localStorage.getItem(key) || '[]');
+            if (Array.isArray(arr)) return new Set(arr.map(String));
+        } catch (e) {}
+        return new Set();
+    }
+
+    function saveUsedSetToStorage(key, setObj, maxKeep = 1800) {
+        try {
+            let arr = Array.from(setObj);
+            if (arr.length > maxKeep) {
+                arr = arr.slice(arr.length - maxKeep);
+            }
+            localStorage.setItem(key, JSON.stringify(arr));
+        } catch (e) {}
+    }
+
+    const __localUsedNicknames = loadUsedSetFromStorage(USED_NICKNAMES_STORAGE_KEY);
+    const __localUsedNickNormSet = new Set(Array.from(__localUsedNicknames).map(normalizeIdentityGuardKey).filter(Boolean));
+    const __localUsedDanmakuTexts = loadUsedSetFromStorage(USED_DANMAKU_TEXT_STORAGE_KEY);
+    const __localUsedDanmakuNormSet = new Set(Array.from(__localUsedDanmakuTexts).map(normalizeIdentityGuardKey).filter(Boolean));
+    const __localUsedAvatars = loadUsedSetFromStorage(USED_AVATARS_STORAGE_KEY);
+    const __crossDeviceClaimedNicknames = [];
+    const __crossDeviceClaimedAvatarIds = [];
+
+    function recordNicknameAsUsed(nick) {
+        const clean = String(nick || '').trim();
+        const nk = normalizeIdentityGuardKey(clean);
+        if (!clean || !nk) return;
+        __localUsedNicknames.add(clean);
+        __localUsedNickNormSet.add(nk);
+        if (!window.__isInitialPreBoot) {
+            saveUsedSetToStorage(USED_NICKNAMES_STORAGE_KEY, __localUsedNicknames, 1800);
+        }
+    }
+
+    function isNicknameAlreadyUsed(nick, extraBatchNormSet = null) {
+        const nk = normalizeIdentityGuardKey(nick);
+        if (!nk) return true;
+        if (extraBatchNormSet && extraBatchNormSet.has(nk)) return true;
+        return __localUsedNickNormSet.has(nk);
+    }
+
+    function recordDanmakuTextAsUsed(text) {
+        const clean = String(text || '').trim();
+        const tk = normalizeIdentityGuardKey(clean);
+        if (!clean || !tk) return;
+        __localUsedDanmakuTexts.add(clean);
+        __localUsedDanmakuNormSet.add(tk);
+        if (!window.__isInitialPreBoot) {
+            saveUsedSetToStorage(USED_DANMAKU_TEXT_STORAGE_KEY, __localUsedDanmakuTexts, 1800);
+        }
+    }
+
+    function isDanmakuTextAlreadyUsed(text, extraBatchNormSet = null) {
+        const tk = normalizeIdentityGuardKey(text);
+        if (!tk) return true;
+        if (extraBatchNormSet && extraBatchNormSet.has(tk)) return true;
+        return __localUsedDanmakuNormSet.has(tk);
+    }
+
+    function getRecentUsedNicknamesSample(limit = 32) {
+        const arr = Array.from(__localUsedNicknames);
+        return arr.slice(Math.max(0, arr.length - limit));
+    }
+    function getRecentUsedDanmakuSample(limit = 22) {
+        const arr = Array.from(__localUsedDanmakuTexts);
+        return arr.slice(Math.max(0, arr.length - limit));
+    }
+    window.__isNicknameAlreadyUsed = isNicknameAlreadyUsed;
+    window.__recordNicknameAsUsed = recordNicknameAsUsed;
+    window.__isDanmakuTextAlreadyUsed = isDanmakuTextAlreadyUsed;
+    window.__recordDanmakuTextAsUsed = recordDanmakuTextAsUsed;
+    window.__getRecentUsedNicknamesSample = getRecentUsedNicknamesSample;
+    window.__getRecentUsedDanmakuSample = getRecentUsedDanmakuSample;
+
+    // 恢复本地缓存的 AI 海外华人昵称并按性别注入对应候选池（仅保留未曾使用过的名字）
+    try {
+        const cachedAiNicks = JSON.parse(localStorage.getItem(AI_NICKNAMES_CACHE_KEY) || '[]');
+        if (Array.isArray(cachedAiNicks)) {
+            cachedAiNicks.forEach(n => {
+                const clean = String(n || '').trim();
+                if (!clean || clean.length < 2 || clean.length > 14) return;
+                if (!NICKNAME_POOL.includes(clean)) NICKNAME_POOL.unshift(clean);
+                if (isLikelyFemaleNickname(clean)) {
+                    if (!OVERSEAS_FEMALE_NICKNAME_POOL.includes(clean)) OVERSEAS_FEMALE_NICKNAME_POOL.unshift(clean);
+                } else {
+                    if (!OVERSEAS_MALE_NICKNAME_POOL.includes(clean)) OVERSEAS_MALE_NICKNAME_POOL.unshift(clean);
+                }
+            });
+        }
+    } catch (e) {}
+
+    function getAvatarShortKey(urlOrB64) {
+        const s = String(urlOrB64 || '');
+        if (!s) return '';
+        if (s.startsWith('data:image/')) {
+            return 'b64_' + s.length + '_' + s.slice(-36, -4);
+        }
+        return s.slice(0, 140);
+    }
+
+    // ★ 领取一个全局唯一、未曾重复使用的海外华人昵称（默认 85% 概率为海外华人男性昵称，15% 为海外华人女性昵称）
+    function claimUniqueNickname(optionsOrPool = null) {
+        const recordUsed = !window.__isInitialPreBoot;
+        let customPool = null;
+        let preferMaleRatio = 0.85;
+        let avoidSet = null;
+        let forceMale = null;
+
+        if (Array.isArray(optionsOrPool)) {
+            customPool = optionsOrPool;
+        } else if (optionsOrPool && typeof optionsOrPool === 'object') {
+            if (Array.isArray(optionsOrPool.customPool)) customPool = optionsOrPool.customPool;
+            if (typeof optionsOrPool.preferMaleRatio === 'number') preferMaleRatio = optionsOrPool.preferMaleRatio;
+            if (optionsOrPool.avoidSet && typeof optionsOrPool.avoidSet.has === 'function') avoidSet = optionsOrPool.avoidSet;
+            if (typeof optionsOrPool.forceMale === 'boolean') forceMale = optionsOrPool.forceMale;
+        }
+
+        const avoidNormSet = new Set();
+        if (avoidSet) {
+            avoidSet.forEach(v => {
+                const k = normalizeIdentityGuardKey(v);
+                if (k) avoidNormSet.add(k);
+            });
+        }
+
+        const wantMale = (typeof forceMale === 'boolean') ? forceMale : (Math.random() < preferMaleRatio);
+
+        // 1) 优先消费跨设备/AI 刚补充的未使用昵称（同时符合男女性别比例要求）
+        for (let cIdx = 0; cIdx < __crossDeviceClaimedNicknames.length; cIdx++) {
+            const candidate = __crossDeviceClaimedNicknames[cIdx];
+            if (!candidate) continue;
+            const candIsFemale = isLikelyFemaleNickname(candidate);
+            if (wantMale ? candIsFemale : !candIsFemale) continue;
+            if (!isNicknameAlreadyUsed(candidate, avoidNormSet)) {
+                __crossDeviceClaimedNicknames.splice(cIdx, 1);
+                if (recordUsed) recordNicknameAsUsed(candidate);
+                if (avoidSet && typeof avoidSet.add === 'function') avoidSet.add(candidate);
+                return candidate;
+            }
+        }
+
+        const targetPool = (customPool && customPool.length > 0)
+            ? customPool
+            : (wantMale ? OVERSEAS_MALE_NICKNAME_POOL : OVERSEAS_FEMALE_NICKNAME_POOL);
+
+        const shardOffset = getDeviceFingerprintShardOffset(targetPool.length);
+        const randStart = (shardOffset + Math.floor(Math.random() * targetPool.length)) % targetPool.length;
+
+        for (let i = 0; i < targetPool.length; i++) {
+            const idx = (randStart + i * 7) % targetPool.length;
+            const cand = targetPool[idx];
+            if (cand && !isNicknameAlreadyUsed(cand, avoidNormSet)) {
+                if (recordUsed) recordNicknameAsUsed(cand);
+                if (avoidSet && typeof avoidSet.add === 'function') avoidSet.add(cand);
+                return cand;
+            }
+        }
+
+        // 若目标池已全部用过一轮，按目标性别实时合成全新不重复海外华人网名，绝不重复旧名字！
+        const combinedAvoidAll = new Set([...__localUsedNickNormSet, ...avoidNormSet]);
+        const synthNick = wantMale
+            ? synthesizeFreshOverseasMaleNick(combinedAvoidAll)
+            : synthesizeFreshOverseasFemaleNick(combinedAvoidAll);
+        if (recordUsed) recordNicknameAsUsed(synthNick);
+        if (avoidSet && typeof avoidSet.add === 'function') avoidSet.add(synthNick);
+        return synthNick;
+    }
+    window.claimUniqueNickname = claimUniqueNickname;
+
+    function resolveAvatarModeByNick(nick, preferredMode) {
+        if (preferredMode === 'cn-male' || preferredMode === 'cn-female') return preferredMode;
+        return isLikelyFemaleNickname(nick) ? 'cn-female' : 'cn-male';
+    }
+    window.resolveAvatarModeByNick = resolveAvatarModeByNick;
+
+    // 校验 AI 生成的昵称：若未曾使用且符合 80%+ 海外华人男性目标则采纳并登记，若与历史撞名则自动换一个全新海外华人昵称
+    function validateOrReplaceAiNickname(rawAiNick, batchUsedNamesSet, wantMale = true) {
+        const cleaned = String(rawAiNick || '')
+            .replace(/^[@#•\-*\d.、)\s]+/, '')
+            .replace(/[\[\]【】]/g, '')
+            .trim();
+        const batchNorm = new Set();
+        if (batchUsedNamesSet) {
+            batchUsedNamesSet.forEach(n => batchNorm.add(normalizeIdentityGuardKey(n)));
+        }
+        if (
+            cleaned.length >= 2 &&
+            cleaned.length <= 13 &&
+            !/^(觀眾|用戶|網友|路人|匿名|主播|系統|管理員)/.test(cleaned) &&
+            !isNicknameAlreadyUsed(cleaned, batchNorm) &&
+            (!wantMale || !isLikelyFemaleNickname(cleaned))
+        ) {
+            recordNicknameAsUsed(cleaned);
+            if (batchUsedNamesSet) batchUsedNamesSet.add(cleaned);
+            if (!isLikelyFemaleNickname(cleaned) && !OVERSEAS_MALE_NICKNAME_POOL.includes(cleaned)) {
+                OVERSEAS_MALE_NICKNAME_POOL.unshift(cleaned);
+            }
+            return cleaned;
+        }
+        return claimUniqueNickname({ forceMale: wantMale, avoidSet: batchUsedNamesSet });
+    }
+    window.validateOrReplaceAiNickname = validateOrReplaceAiNickname;
+
+    // ★ 本机 + 跨设备双层去重：从头像池领取一张未使用的头像（按实际池内剩余可用项判断，滑动窗口淘汰最早记录）
+    function claimUniqueAvatarFromPool(pool, extraAvoidSet = null, maybeAvoidSet = null) {
+        if (!Array.isArray(pool) || pool.length === 0) return '';
+        const recordUsed = !window.__isInitialPreBoot;
+        const avoidSet = (extraAvoidSet && typeof extraAvoidSet.has === 'function')
+            ? extraAvoidSet
+            : ((maybeAvoidSet && typeof maybeAvoidSet.has === 'function') ? maybeAvoidSet : null);
+
+        const shardOffset = getDeviceFingerprintShardOffset(pool.length);
+        const randStart = (shardOffset + Math.floor(Math.random() * pool.length)) % pool.length;
+
+        for (let pass = 0; pass < 2; pass++) {
+            for (let i = 0; i < pool.length; i++) {
+                const idx = (randStart + i * 11) % pool.length;
+                const u = pool[idx];
+                if (!u) continue;
+                if (avoidSet && avoidSet.has(u)) continue;
+                const key = getAvatarShortKey(u);
+                if (__localUsedAvatars.has(key)) continue;
+                if (recordUsed) {
+                    __localUsedAvatars.add(key);
+                    saveUsedSetToStorage(USED_AVATARS_STORAGE_KEY, __localUsedAvatars, 320);
+                }
+                if (avoidSet && typeof avoidSet.add === 'function') avoidSet.add(u);
+                return u;
+            }
+            // 仅当当前子池可用项已耗尽时，才保留最近 45% 的头像记录并释放较早记录
+            const arr = Array.from(__localUsedAvatars);
+            const keepCount = Math.max(30, Math.min(130, Math.floor(pool.length * 0.45)));
+            const keepRecent = new Set(arr.slice(-keepCount));
+            __localUsedAvatars.clear();
+            keepRecent.forEach(k => __localUsedAvatars.add(k));
+        }
+
+        const fallback = pool[randStart] || pool[0] || '';
+        if (fallback) {
+            if (recordUsed) {
+                __localUsedAvatars.add(getAvatarShortKey(fallback));
+                saveUsedSetToStorage(USED_AVATARS_STORAGE_KEY, __localUsedAvatars, 320);
+            }
+            if (avoidSet && typeof avoidSet.add === 'function') avoidSet.add(fallback);
+        }
+        return fallback;
+    }
+    window.claimUniqueAvatarFromPool = claimUniqueAvatarFromPool;
+    // 全繁体真实口语化评论词池（贴合海外华人真实留言习惯，自然长短结合，绝无模板套话）
     const COMMENT_TEXT_POOL = [
-        '牛總還是有點大智慧的',
-        '好一招釜底抽薪',
-        '這一段我反反覆覆看了五遍，細節真的拉滿',
-        '表面風平浪靜，實則全員八百個心眼子',
-        '還得是老戲骨，一個眼神直接封神',
-        '大數據果然懂我，剛想找這個系列就刷到了',
-        '看似漫不經心的一句話，其實前面早就鋪墊好了',
-        '這反轉真的沒猜到，編劇腦洞太大了',
-        '只有我覺得配樂一響起雞皮疙瘩都起來了嗎',
-        '這台詞功底太頂了，每一句都在點子上',
-        '終於有人把這段完整剪出來了，找了好久',
-        '注意看他最後那個眼神，信息量太大了',
-        '第一次看覺得好笑，看懂之後背後發涼',
-        '這運鏡和節奏把控得真好，完全不拖泥帶水',
-        '哈哈，我先入職花果山再回來應聘，完美閉環',
-        '評論區果然臥虎藏龍，不看解析差點漏掉細節',
-        '太真實了，這不就是現實中的職場縮影嗎',
-        '短短幾十秒把人物性格立住了，演技確實服氣',
-        '誰懂啊，看到最後一秒直接破防了',
-        '建議反覆細品最後那句話，後勁太大了'
+        '牛總還是有點大智慧的，幾句話就把局面穩住了',
+        '好一招釜底抽薪，對面估計到最後都沒反應過來',
+        '這一段我反反覆覆看了五遍，每個眼神細節真的拉滿',
+        '表面風平浪靜，實則在座全員八百個心眼子',
+        '還得是老戲骨壓陣，抬眼那一下氣場直接出來了',
+        '大數據果然懂我，剛在多倫多下班打開手機就刷到這個系列',
+        '看似漫不經心的一句話，其實前面早就把伏筆埋好了',
+        '這反轉真的沒猜到，編劇這腦洞確實有點東西',
+        '只有我覺得配樂一響起來，整段節奏一下子就對味了嗎',
+        '這台詞功底太紮實了，不看字幕都能聽出話裡有話',
+        '終於有人把這段高清完整版剪出來了，之前找了好久',
+        '注意看他最後放茶杯那個動作，信息量真的太大了',
+        '第一次看覺得挺好笑，看懂前因後果之後真的佩服',
+        '這運鏡和節奏把控得真舒服，一點都不拖泥帶水',
+        '哈哈，先入職花果山再回來應聘，這波操作完美閉環',
+        '評論區果然臥虎藏龍，不看老哥們分析差點漏掉重點',
+        '太真實了，在海外公司待久了一看就懂這種職場博弈',
+        '短短幾十秒就把人物性格立住了，演技確實讓人服氣',
+        '大半夜在溫哥華刷到這條，直接給我精神得睡不著了',
+        '建議反覆細品最後那句話，越琢磨越覺得後勁大',
+        '這畫面清晰度真不錯，連微表情都拍得一清二楚',
+        '能在短短一分鐘把故事講得這麼明白，導演功力深厚',
+        '老實講這種題材最考驗節奏，多一秒嫌慢少一秒不夠味',
+        '剛發給身邊幾個朋友看，大家都在猜下一集怎麼收場',
+        '不管看幾次還是覺得這段對手戲張力十足，沒一句廢話',
+        '這才是真正有內容的好作品，比那些水時長的強太多了'
     ];
+    function claimUniqueCommentText(avoidSet = null) {
+        const avoidNorm = new Set();
+        if (avoidSet) {
+            avoidSet.forEach(t => avoidNorm.add(normalizeIdentityGuardKey(t)));
+        }
+        const shuffled = [...COMMENT_TEXT_POOL].sort(() => Math.random() - 0.5);
+        for (const cand of shuffled) {
+            const k = normalizeIdentityGuardKey(cand);
+            if (!avoidNorm.has(k) && !isDanmakuTextAlreadyUsed(cand)) {
+                recordDanmakuTextAsUsed(cand);
+                if (avoidSet) avoidSet.add(cand);
+                return cand;
+            }
+        }
+        const fallback = shuffled.find(c => !avoidNorm.has(normalizeIdentityGuardKey(c))) || shuffled[0];
+        if (avoidSet && fallback) avoidSet.add(fallback);
+        return fallback;
+    }
     // 严格排除中国大陆省份，仅保留台湾、香港、马来西亚及海外国家地区（全繁体）
     const IP_POOL_TW = ['台灣', '台灣', '台灣', '台北', '新北', '台中', '高雄', '桃園', '台南'];
     const IP_POOL_HK_MO = ['香港', '香港', '香港', '澳門'];
@@ -823,7 +1798,7 @@ window.switchRightTab = function (mode) {
 
     function makeFallbackAvatarSvg(seedStr, nameStr) {
         let hash = 0;
-        const s = String(seedStr || nameStr || 'Laya');
+        const s = String(seedStr || nameStr || 'SuSu');
         for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash) + s.charCodeAt(i);
         const palettes = [
             ['#ff758c', '#ff7eb3'], ['#4facfe', '#00f2fe'], ['#43e97b', '#38f9d7'],
@@ -856,47 +1831,163 @@ window.switchRightTab = function (mode) {
         'https://images.unsplash.com/photo-1506277886164-e25aa3f4ef7f?auto=format&fit=crop&w=200&h=200&q=82'
     ];
 
+    const FALLBACK_SAFE_AVATAR_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4f46e5"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient></defs><rect width="96" height="96" rx="48" fill="url(#g)"/><circle cx="48" cy="37" r="16" fill="rgba(255,255,255,0.9)"/><path d="M20 82c4-15 16-24 28-24s24 9 28 24" fill="rgba(255,255,255,0.9)"/></svg>');
+
+    function getDynamicCachedAvatars() {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(DYNAMIC_AVATARS_CACHE_KEY) || '{}');
+            const safeFemales = Array.isArray(parsed.females) ? parsed.females.filter(u => typeof u === 'string' && u.startsWith('data:')) : [];
+            const safeMales = Array.isArray(parsed.males) ? parsed.males.filter(u => typeof u === 'string' && u.startsWith('data:')) : [];
+            return { females: safeFemales, males: safeMales };
+        } catch (e) {
+            return { females: [], males: [] };
+        }
+    }
+
     function getChineseFemalePool() {
         const db = window.LAYA_ASIAN_AVATARS || {};
-        // 优先使用内置真实亚洲/中国女生生活照 (Base64 秒开零跨域) + 在线中国女生人像
-        return [...(db.beauties || []), ...CN_REAL_FEMALE_URLS];
+        const dyn = getDynamicCachedAvatars();
+        // 100% 使用内置 196+ 张海外华人女生离线高清 Base64 真人头像，彻底杜绝 randomuser/unsplash 欧美面孔混入与导出跨域污染
+        const base64First = [...(db.beauties || []), ...dyn.females];
+        return base64First.length > 0 ? base64First : [FALLBACK_SAFE_AVATAR_SVG];
     }
 
     function getChineseMalePool() {
         const db = window.LAYA_ASIAN_AVATARS || {};
-        // 优先使用内置真实亚洲/中国男生生活照 (Base64 秒开零跨域) + 在线中国男生人像
-        return [...(db.guys || []), ...CN_REAL_MALE_URLS];
+        const dyn = getDynamicCachedAvatars();
+        // 100% 使用内置 144+ 张海外华人男生离线高清 Base64 真人头像，彻底杜绝 randomuser/unsplash 欧美面孔混入与导出跨域污染
+        const base64First = [...(db.guys || []), ...dyn.males];
+        return base64First.length > 0 ? base64First : [FALLBACK_SAFE_AVATAR_SVG];
+    }
+
+    function getChineseVibePool() {
+        const db = window.LAYA_ASIAN_AVATARS || {};
+        return [...(db.vibes || [])];
+    }
+
+    function getChinesePetPool() {
+        const db = window.LAYA_ASIAN_AVATARS || {};
+        return [...(db.pets || [])];
+    }
+
+    function getChineseAnimePool() {
+        const db = window.LAYA_ASIAN_AVATARS || {};
+        return [...(db.anime || [])];
     }
 
     let __avatarCycleCounter = Math.floor(Math.random() * 100);
 
     function pickFromPoolAvoiding(pool, avoidSet) {
-        if (!Array.isArray(pool) || pool.length === 0) return '';
-        const candidates = avoidSet ? pool.filter(u => !avoidSet.has(u)) : pool;
-        const activePool = candidates.length > 0 ? candidates : pool;
-        __avatarCycleCounter = (__avatarCycleCounter + 1) % 99999;
-        const idx = (__avatarCycleCounter + Math.floor(Math.random() * activePool.length)) % activePool.length;
-        return activePool[idx];
+        return claimUniqueAvatarFromPool(pool, avoidSet);
     }
 
-    // 生成真实中国风头像（支持男/女/男女混合随机，绝不出现欧美脸或卡通假人）
+    // ★ 净化历史遗留外链头像缓存：不再请求无 CORS 头且含欧美面孔的 randomuser.me 外链，全程 100% 启用本地 340+ 高清华人 Base64 头像库（零跨域报错、截图录屏零白块）
+    async function fetchDynamicOverseasChineseAvatarsOnLoad() {
+        try {
+            const raw = localStorage.getItem(DYNAMIC_AVATARS_CACHE_KEY);
+            if (raw && /https?:\/\//i.test(raw)) {
+                localStorage.removeItem(DYNAMIC_AVATARS_CACHE_KEY);
+            }
+        } catch (e) {}
+    }
+
+    // ★ 跨设备去重申领：仅在支持 Serverless API 的线上环境（如 Vercel）调用 /api/claim-identity；本地 file:// / localhost / GitHub Pages 静态环境零报错自动启用设备指纹分流降级方案
+    async function syncCrossDeviceIdentityClaims() {
+        try {
+            const proto = (window.location && window.location.protocol) || '';
+            const host = (window.location && window.location.hostname) || '';
+            const isStaticOrLocal = !proto.startsWith('http')
+                || host === 'localhost'
+                || host === '127.0.0.1'
+                || host.endsWith('.github.io');
+            if (isStaticOrLocal) {
+                return; // 静态托管或本地环境直接走 getDeviceFingerprintShardOffset 设备指纹分流降级，避免控制台 404/405 报错
+            }
+            const sampleNicks = NICKNAME_POOL.filter(n => !__localUsedNicknames.has(n)).slice(0, 60);
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), 2400) : null;
+            const res = await fetch('/api/claim-identity', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'claim-batch',
+                    nicknames: sampleNicks,
+                    nickCount: 10
+                }),
+                signal: controller ? controller.signal : undefined
+            });
+            if (timer) clearTimeout(timer);
+            if (res.ok) {
+                const data = await res.json();
+                if (data && data.ok) {
+                    if (typeof data.clientIpHash === 'number') {
+                        window.__clientIpShardHash = data.clientIpHash;
+                    }
+                    if (Array.isArray(data.claimedNicknames)) {
+                        data.claimedNicknames.forEach(n => {
+                            if (n && !__localUsedNicknames.has(n) && !__crossDeviceClaimedNicknames.includes(n)) {
+                                __crossDeviceClaimedNicknames.push(n);
+                            }
+                        });
+                    }
+                    return;
+                }
+            }
+        } catch (e) {
+            // 暂无法访问后端（如 GitHub Pages 静态托管）时，自动启用设备指纹分流降级方案 (getDeviceFingerprintShardOffset)
+        }
+    }
+    setTimeout(() => {
+        fetchDynamicOverseasChineseAvatarsOnLoad();
+        syncCrossDeviceIdentityClaims();
+    }, 80);
+
+    // 生成 150+ 海外华人/台湾/香港/IG/Threads/小红书真实社交头像（支持全风格混搭、纯女头、纯男头、IG氛围风景、萌宠猫狗、二次元）
     function buildOnlineAvatarUrl(seed, apiMode, avoidSet = null) {
         const females = getChineseFemalePool();
         const males = getChineseMalePool();
-        const mode = apiMode || 'cn-mixed';
+        const vibes = getChineseVibePool();
+        const pets = getChinesePetPool();
+        const animes = getChineseAnimePool();
+        const mode = apiMode || 'overseas-mix';
 
-        if (mode === 'cn-female' || mode === 'asian-beauty') {
+        if (mode === 'cn-female' || mode === 'asian-beauty' || mode === 'beauties') {
             return pickFromPoolAvoiding(females, avoidSet);
         }
-        if (mode === 'cn-male' || mode === 'asian-guy') {
+        if (mode === 'cn-male' || mode === 'asian-guy' || mode === 'guys') {
+            return pickFromPoolAvoiding(males.length ? males : females, avoidSet);
+        }
+        if (mode === 'cn-vibes' || mode === 'vibes') {
+            return pickFromPoolAvoiding(vibes.length ? vibes : females, avoidSet);
+        }
+        if (mode === 'cn-pets' || mode === 'pets') {
+            return pickFromPoolAvoiding(pets.length ? pets : females, avoidSet);
+        }
+        if (mode === 'cn-anime' || mode === 'anime') {
+            return pickFromPoolAvoiding(animes.length ? animes : females, avoidSet);
+        }
+        if (mode === 'cn-mixed' || mode === 'real-human' || mode === 'real') {
+            if (Math.random() < 0.60) {
+                return pickFromPoolAvoiding(females, avoidSet);
+            }
             return pickFromPoolAvoiding(males.length ? males : females, avoidSet);
         }
 
-        // 默认 cn-mixed / real-human：真实中国女生 (62%) + 真实中国男生 (38%)
-        if (Math.random() < 0.62) {
+        // 默认 overseas-mix：海外华人 IG / Threads / 小红书真实社交混搭（46% 女生自拍生活照 + 26% 潮男日常照 + 15% IG氛围感咖啡海边夜景 + 13% 真实猫狗萌宠）
+        const r = Math.random();
+        if (r < 0.46) {
             return pickFromPoolAvoiding(females, avoidSet);
         }
-        return pickFromPoolAvoiding(males.length ? males : females, avoidSet);
+        if (r < 0.72) {
+            return pickFromPoolAvoiding(males.length ? males : females, avoidSet);
+        }
+        if (r < 0.87 && vibes.length > 0) {
+            return pickFromPoolAvoiding(vibes, avoidSet);
+        }
+        if (pets.length > 0) {
+            return pickFromPoolAvoiding(pets, avoidSet);
+        }
+        return pickFromPoolAvoiding(females, avoidSet);
     }
 
     // 异步尝试国内真实头像接口（uomg 随机男女头像 API，带超时与内置中国风人像库兜底）
@@ -1014,7 +2105,7 @@ window.switchRightTab = function (mode) {
         isExpanded: false,
         drawerTopPct: null, // null 时使用收敛后的默认高度（标准 44.5% / 展开 33.5%），拖拽后记忆精确百分比
         fontScale: 1.0,     // 评论区整体字号缩放倍率 (0.8x ~ 1.5x，默认 1.0x，头像按比例同步微缩)
-        apiMode: 'cn-mixed',
+        apiMode: 'overseas-mix',
         ipRegion: 'tw-hk-my',
         pubWindowHours: 72,
         colPrefix: '觀看完整合集：',
@@ -1040,7 +2131,7 @@ window.switchRightTab = function (mode) {
         list: [],
 
         getAuthorNameStage() {
-            const raw = (document.getElementById('in-dy-author')?.value || '@Laya 視頻').replace(/^@/, '').trim() || 'Laya 視頻';
+            const raw = (document.getElementById('in-dy-author')?.value || '@SuSu 視頻').replace(/^@/, '').trim() || 'SuSu 視頻';
             return typeof window.toStageTrad === 'function' ? window.toStageTrad(raw) : raw;
         },
 
@@ -1052,15 +2143,30 @@ window.switchRightTab = function (mode) {
         initDefaults() {
             const fPool = getChineseFemalePool();
             const mPool = getChineseMalePool();
+            const avoidAvs = new Set();
+            const avoidNicks = new Set();
+            const pickAvByNick = (nick, seedId) => {
+                const isFem = isLikelyFemaleNickname(nick);
+                const pool = isFem ? fPool : mPool;
+                return claimUniqueAvatarFromPool(pool, avoidAvs) || buildOnlineAvatarUrl(seedId, isFem ? 'cn-female' : 'cn-male', avoidAvs);
+            };
+            const u1 = claimUniqueNickname({ forceMale: true, avoidSet: avoidNicks });
+            const u1Rep = claimUniqueNickname({ forceMale: true, avoidSet: avoidNicks });
+            const u2 = claimUniqueNickname({ forceMale: true, avoidSet: avoidNicks });
+            const u2Rep = claimUniqueNickname({ forceMale: true, avoidSet: avoidNicks });
+            const u3 = claimUniqueNickname({ forceMale: true, avoidSet: avoidNicks });
+            const u4 = claimUniqueNickname({ forceMale: false, avoidSet: avoidNicks });
+            const u5 = claimUniqueNickname({ forceMale: true, avoidSet: avoidNicks });
+            const u6 = claimUniqueNickname({ forceMale: true, avoidSet: avoidNicks });
             this.list = [
                 {
                     id: 'c1',
-                    user: '林小柔',
-                    text: '牛總還是有點大智慧的',
+                    user: u1,
+                    text: '牛總還是有點大智慧的，幾句話就把局面穩住了',
                     dateLoc: randomDateLoc('tw-only', 72),
-                    likes: '12.6萬',
+                    likes: randomCommentLikes(),
                     liked: false,
-                    avatar: fPool[0] || buildOnlineAvatarUrl('c1', 'cn-female'),
+                    avatar: pickAvByNick(u1, 'c1'),
                     image: '',
                     isCustomAvatar: false,
                     replies: [
@@ -1072,96 +2178,96 @@ window.switchRightTab = function (mode) {
                             text: '確實，這一步棋他從三個月前就開始佈局了',
                             image: '',
                             dateLoc: randomDateLoc('tw-only', 48),
-                            likes: '1.2萬',
+                            likes: randomCommentLikes(),
                             liked: false,
                             avatar: this.getAuthorAvatarSrc(),
                             isCustomAvatar: false
                         },
                         {
                             id: 'r1_2',
-                            user: '陳家豪',
+                            user: u1Rep,
                             isAuthor: false,
-                            replyToUser: '林小柔',
+                            replyToUser: u1,
                             text: '薑還是老的辣，不動聲色就把問題解決了',
                             image: '',
                             dateLoc: randomDateLoc('hk-mo', 36),
-                            likes: '326',
+                            likes: randomCommentLikes(),
                             liked: false,
-                            avatar: mPool[0] || buildOnlineAvatarUrl('r1_2', 'cn-male'),
+                            avatar: pickAvByNick(u1Rep, 'r1_2'),
                             isCustomAvatar: false
                         }
                     ]
                 },
                 {
                     id: 'c2',
-                    user: '阿傑Jay',
-                    text: '這一段我反反覆覆看了五遍，細節真的拉滿',
+                    user: u2,
+                    text: '這一段我反反覆覆看了五遍，每個眼神細節真的拉滿',
                     dateLoc: randomDateLoc('hk-mo', 72),
-                    likes: '3.8萬',
+                    likes: randomCommentLikes(),
                     liked: false,
-                    avatar: mPool[1] || buildOnlineAvatarUrl('c2', 'cn-male'),
+                    avatar: pickAvByNick(u2, 'c2'),
                     image: '',
                     isCustomAvatar: false,
                     replies: [
                         {
                             id: 'r2_1',
-                            user: '子瑜✨',
+                            user: u2Rep,
                             isAuthor: false,
                             replyToUser: '',
-                            text: '尤其是最後遞茶杯那個眼神，絕了',
+                            text: '尤其是最後遞茶杯那個動作，信息量太大了',
                             image: '',
                             dateLoc: randomDateLoc('tw-only', 24),
-                            likes: '185',
+                            likes: randomCommentLikes(),
                             liked: false,
-                            avatar: fPool[1] || buildOnlineAvatarUrl('r2_1', 'cn-female'),
+                            avatar: pickAvByNick(u2Rep, 'r2_1'),
                             isCustomAvatar: false
                         }
                     ]
                 },
                 {
                     id: 'c3',
-                    user: '萱萱_tw',
-                    text: '哈哈，我先入職花果山再回來應聘，完美閉環',
+                    user: u3,
+                    text: '哈哈，先入職花果山再回來應聘，這波操作完美閉環',
                     dateLoc: randomDateLoc('tw-only', 72),
-                    likes: '5280',
+                    likes: randomCommentLikes(),
                     liked: false,
-                    avatar: fPool[2] || buildOnlineAvatarUrl('c3', 'cn-female'),
+                    avatar: pickAvByNick(u3, 'c3'),
                     image: '',
                     isCustomAvatar: false,
                     replies: []
                 },
                 {
                     id: 'c4',
-                    user: '半糖去冰🧋',
-                    text: '好一招釜底抽薪',
+                    user: u4,
+                    text: '好一招釜底抽薪，對面估計到最後都沒反應過來',
                     dateLoc: randomDateLoc('my-sg', 72),
-                    likes: '842',
+                    likes: randomCommentLikes(),
                     liked: false,
-                    avatar: fPool[3] || buildOnlineAvatarUrl('c4', 'cn-female'),
+                    avatar: pickAvByNick(u4, 'c4'),
                     image: '',
                     isCustomAvatar: false,
                     replies: []
                 },
                 {
                     id: 'c5',
-                    user: '建宏_TPE',
-                    text: '表面風平浪靜，實則全員八百個心眼子',
+                    user: u5,
+                    text: '表面風平浪靜，實則在座全員八百個心眼子',
                     dateLoc: randomDateLoc('none', 72),
-                    likes: '69',
+                    likes: randomCommentLikes(),
                     liked: false,
-                    avatar: mPool[2] || buildOnlineAvatarUrl('c5', 'cn-male'),
+                    avatar: pickAvByNick(u5, 'c5'),
                     image: '',
                     isCustomAvatar: false,
                     replies: []
                 },
                 {
                     id: 'c6',
-                    user: '芷晴_hk',
-                    text: '看似漫不經心的一句話，其實前面早就鋪墊好了',
+                    user: u6,
+                    text: '看似漫不經心的一句話，其實前面早就把伏筆埋好了',
                     dateLoc: randomDateLoc('overseas-all', 72),
-                    likes: '19',
+                    likes: randomCommentLikes(),
                     liked: false,
-                    avatar: fPool[4] || buildOnlineAvatarUrl('c6', 'cn-female'),
+                    avatar: pickAvByNick(u6, 'c6'),
                     image: '',
                     isCustomAvatar: false,
                     replies: []
@@ -1177,10 +2283,73 @@ window.switchRightTab = function (mode) {
             });
         },
 
+        // 每次打开页面时对未手动锁定的评论用户昵称与头像进行双层去重换新（85%+ 海外华人男性昵称 + 匹配男头像），绝不重名
+        refreshUnmodifiedIdentitiesOnBoot() {
+            if (!Array.isArray(this.list) || this.list.length === 0) return;
+            const avoidAvs = new Set();
+            const avoidNicks = new Set();
+            const fPool = getChineseFemalePool();
+            const mPool = getChineseMalePool();
+            const mixedPool = [...mPool, ...fPool];
+            this.list.forEach((it) => {
+                const oldMainNick = it.user;
+                if (!it.userEditedNick) {
+                    it.user = claimUniqueNickname({ preferMaleRatio: 0.86, avoidSet: avoidNicks });
+                } else if (it.user) {
+                    avoidNicks.add(it.user);
+                }
+                if (!it.isCustomAvatar) {
+                    const isFem = isLikelyFemaleNickname(it.user);
+                    const targetPool = isFem ? (fPool.length ? fPool : mixedPool) : (mPool.length ? mPool : mixedPool);
+                    it.avatar = claimUniqueAvatarFromPool(targetPool, avoidAvs) || it.avatar;
+                    it.avatarDataUrl = '';
+                }
+                if (Array.isArray(it.replies)) {
+                    it.replies.forEach((rep) => {
+                        if (rep.isAuthor) {
+                            rep.user = this.getAuthorNameStage();
+                            rep.avatar = this.getAuthorAvatarSrc();
+                        } else {
+                            if (!rep.userEditedNick) {
+                                rep.user = claimUniqueNickname({ preferMaleRatio: 0.86, avoidSet: avoidNicks });
+                            } else if (rep.user) {
+                                avoidNicks.add(rep.user);
+                            }
+                            if (rep.replyToUser && rep.replyToUser === oldMainNick) {
+                                rep.replyToUser = it.user;
+                            }
+                            if (!rep.isCustomAvatar) {
+                                const rIsFem = isLikelyFemaleNickname(rep.user);
+                                const rPool = rIsFem ? (fPool.length ? fPool : mixedPool) : (mPool.length ? mPool : mixedPool);
+                                rep.avatar = claimUniqueAvatarFromPool(rPool, avoidAvs) || rep.avatar;
+                                rep.avatarDataUrl = '';
+                            }
+                        }
+                    });
+                }
+            });
+            this.renderStage();
+            this.renderEditor();
+            if (typeof window.refreshCommentDrawerWithGeminiAI === 'function') {
+                window.refreshCommentDrawerWithGeminiAI(this, false);
+            }
+        },
+
         prefetchAvatarDataUrl(item) {
             if (!item) return;
             const runBlobPrefetch = (urlToFetch) => {
-                if (!urlToFetch || urlToFetch.startsWith('data:')) return;
+                if (!urlToFetch || urlToFetch.startsWith('data:') || urlToFetch.startsWith('blob:')) return;
+                // 拦截历史遗留无跨域许可的外链头像，直接无缝替换为离线高清华人 Base64 头像，杜绝控制台 CORS 报错
+                const isBlockedExternal = /randomuser\.me|pravatar\.cc|dicebear\.com|unsplash\.com/i.test(urlToFetch)
+                    || (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:' && /^https?:\/\//i.test(urlToFetch));
+                if (isBlockedExternal) {
+                    const targetPool = isLikelyFemaleNickname(item.user) ? getChineseFemalePool() : getChineseMalePool();
+                    item.avatar = claimUniqueAvatarFromPool(targetPool) || FALLBACK_SAFE_AVATAR_SVG;
+                    item.avatarDataUrl = '';
+                    this.renderStage();
+                    this.renderEditor();
+                    return;
+                }
                 fetch(urlToFetch, { mode: 'cors' })
                     .then(res => res.ok ? res.blob() : Promise.reject())
                     .then(blob => new Promise((resolve) => {
@@ -1301,10 +2470,17 @@ window.switchRightTab = function (mode) {
             const loc = pickOverseasIpLocation(this.ipRegion);
             const seed = `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             const usedAvatars = new Set(this.list.map(it => it.avatar).filter(Boolean));
+            const usedNicks = new Set();
+            this.list.forEach(it => {
+                if (it.user) usedNicks.add(it.user);
+                if (Array.isArray(it.replies)) it.replies.forEach(r => { if (r.user) usedNicks.add(r.user); });
+            });
+            const repNick = isAuthor ? this.getAuthorNameStage() : claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNicks });
+            const repAvMode = resolveAvatarModeByNick(repNick, this.apiMode);
 
             const newReply = {
                 id: seed,
-                user: isAuthor ? this.getAuthorNameStage() : NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)],
+                user: repNick,
                 isAuthor: isAuthor,
                 replyToUser: (this.replyTargetSubIdx >= 0 && this.replyTargetUser) ? this.replyTargetUser : '',
                 text: stageTxt,
@@ -1312,7 +2488,7 @@ window.switchRightTab = function (mode) {
                 dateLoc: loc ? `剛剛 · ${loc}` : '剛剛',
                 likes: isAuthor ? String(Math.floor(Math.random() * 60) + 5) : '1',
                 liked: true,
-                avatar: isAuthor ? this.getAuthorAvatarSrc() : buildOnlineAvatarUrl(seed, this.apiMode, usedAvatars),
+                avatar: isAuthor ? this.getAuthorAvatarSrc() : buildOnlineAvatarUrl(seed, repAvMode, usedAvatars),
                 isCustomAvatar: false
             };
 
@@ -1339,10 +2515,10 @@ window.switchRightTab = function (mode) {
         },
 
         applyFontScale(scaleVal, syncUI = true) {
-            const clamped = Number(Math.min(1.5, Math.max(0.8, parseFloat(scaleVal) || 1.0)).toFixed(2));
+            const clamped = Number(Math.min(1.85, Math.max(0.65, parseFloat(scaleVal) || 1.0)).toFixed(2));
             this.fontScale = clamped;
-            // 头像按比例同步稍微缩放一点，避免字小头大或字大头小
-            const avatarScale = Number((1 + (clamped - 1) * 0.85).toFixed(3));
+            // 头像按比例同步微调，仅缩放评论区里面的文字与头像，绝不改变评论区抽屉框体区域高度
+            const avatarScale = Number((1 + (clamped - 1) * 0.72).toFixed(3));
             const rt = document.getElementById('render-target');
             const drawer = document.getElementById('dy-comment-drawer');
             if (rt) {
@@ -1353,11 +2529,14 @@ window.switchRightTab = function (mode) {
                 drawer.style.setProperty('--dy-cmt-font-scale', String(clamped));
                 drawer.style.setProperty('--dy-cmt-avatar-scale', String(avatarScale));
             }
+            const labelTxt = clamped.toFixed(2).replace(/\.?0+$/, (m) => (m === '.00' ? '.0' : '')) + 'x';
+            const stageFontBadge = document.getElementById('txt-dy-cmt-stage-font');
+            if (stageFontBadge) stageFontBadge.textContent = labelTxt;
             if (syncUI) {
                 const inp = document.getElementById('in-dy-cmt-font-scale');
                 const txt = document.getElementById('txt-dy-cmt-font-scale');
                 if (inp && parseFloat(inp.value) !== clamped) inp.value = String(clamped);
-                if (txt) txt.textContent = clamped.toFixed(2).replace(/0$/, '') + 'x';
+                if (txt) txt.textContent = labelTxt;
             }
         },
 
@@ -1372,6 +2551,11 @@ window.switchRightTab = function (mode) {
             rt.style.setProperty('--dy-vid-top', vidTop + '%');
             rt.style.setProperty('--dy-vid-height', vidHeight + '%');
             rt.style.setProperty('--dy-sub-top', subTop + '%');
+            const areaHeightPct = Math.min(82, Math.max(24, Math.round(100 - topPct)));
+            const inAreaH = document.getElementById('in-dy-cmt-area-height');
+            const txtAreaH = document.getElementById('txt-dy-cmt-area-height');
+            if (inAreaH && parseInt(inAreaH.value, 10) !== areaHeightPct) inAreaH.value = String(areaHeightPct);
+            if (txtAreaH) txtAreaH.textContent = areaHeightPct + '%';
             this.applyFontScale(this.fontScale, true);
             if (window.DanmakuEngine && typeof window.DanmakuEngine.syncStageTopPositions === 'function') {
                 window.DanmakuEngine.syncStageTopPositions();
@@ -1433,16 +2617,16 @@ window.switchRightTab = function (mode) {
             window.showToast('已随机切换真实中国风头像');
         },
 
-        // 单独随机某一条评论的昵称（英文或繁体中文）
+        // 单独随机某一条评论的昵称（85%+ 海外华人男性唯一昵称，严格历史去重）
         randomizeSingleNickname(idx) {
             const item = this.list[idx];
             if (!item) return;
-            const usedNames = new Set(this.list.map((it, i) => i !== idx ? it.user : ''));
-            let nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-            let tries = 0;
-            while ((usedNames.has(nick) || nick === item.user) && tries++ < 25) {
-                nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-            }
+            const usedNames = new Set();
+            this.list.forEach((it) => {
+                if (it.user) usedNames.add(it.user);
+                if (Array.isArray(it.replies)) it.replies.forEach(r => { if (r.user) usedNames.add(r.user); });
+            });
+            const nick = claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNames });
             item.user = nick;
             this.renderStage();
             this.renderEditor();
@@ -1518,11 +2702,12 @@ window.switchRightTab = function (mode) {
         randomizeReplyNickname(idx, rIdx) {
             const rep = this.list[idx] && this.list[idx].replies && this.list[idx].replies[rIdx];
             if (!rep) return;
-            let nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-            let tries = 0;
-            while (nick === rep.user && tries++ < 25) {
-                nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-            }
+            const usedNames = new Set();
+            this.list.forEach((it) => {
+                if (it.user) usedNames.add(it.user);
+                if (Array.isArray(it.replies)) it.replies.forEach(r => { if (r.user) usedNames.add(r.user); });
+            });
+            const nick = claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNames });
             rep.user = nick;
             this.renderStage();
             this.renderEditor();
@@ -1567,13 +2752,20 @@ window.switchRightTab = function (mode) {
         randomizeReplyAll(idx, rIdx) {
             const rep = this.list[idx] && this.list[idx].replies && this.list[idx].replies[rIdx];
             if (!rep) return;
-            const mode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
+            const baseMode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
             const usedAvatars = new Set(this.list.map(it => it.avatar).filter(Boolean));
+            const usedNames = new Set();
+            this.list.forEach((it) => {
+                if (it.user) usedNames.add(it.user);
+                if (Array.isArray(it.replies)) it.replies.forEach(r => { if (r.user) usedNames.add(r.user); });
+            });
+            const nextNick = claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNames });
+            const mode = resolveAvatarModeByNick(nextNick, baseMode);
             const seed = `rep_all_${Date.now()}_${idx}_${rIdx}_${Math.random().toString(36).slice(2, 7)}`;
+            rep.user = nextNick;
             rep.avatar = buildOnlineAvatarUrl(seed, mode, usedAvatars);
             rep.isCustomAvatar = true;
             this.prefetchAvatarDataUrl(rep);
-            rep.user = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
             rep.dateLoc = randomDateLoc(this.ipRegion, this.pubWindowHours);
             rep.likes = randomCommentLikes();
             this.renderStage();
@@ -1582,25 +2774,25 @@ window.switchRightTab = function (mode) {
             window.showToast('🎲 已随机切换该条回复的头像、名字、日期、IP与点赞数');
         },
 
-        // 单条评论点击总筛子 🎲：同时随机更换头像、繁体/英文昵称、发布后~上传前的时间、海外/台港澳马IP、点赞数
+        // 单条评论点击总筛子 🎲：同时随机更换头像、85%+ 海外华人男性唯一昵称、时间、IP、点赞数
         randomizeSingleItem(idx) {
             const item = this.list[idx];
             if (!item) return;
-            const mode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
-            this.apiMode = mode;
+            const baseMode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
+            this.apiMode = baseMode;
+            const usedNames = new Set();
+            this.list.forEach((it) => {
+                if (it.user) usedNames.add(it.user);
+                if (Array.isArray(it.replies)) it.replies.forEach(r => { if (r.user) usedNames.add(r.user); });
+            });
+            const nick = claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNames });
+            item.user = nick;
             const usedAvatars = new Set(this.list.map(it => it.avatar).filter(Boolean));
             const seed = `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}`;
-            item.avatar = buildOnlineAvatarUrl(seed, mode, usedAvatars);
+            item.avatar = buildOnlineAvatarUrl(seed, resolveAvatarModeByNick(nick, baseMode), usedAvatars);
             item.isCustomAvatar = false;
             this.prefetchAvatarDataUrl(item);
 
-            const usedNames = new Set(this.list.map((it, i) => i !== idx ? it.user : ''));
-            let nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-            let tries = 0;
-            while (usedNames.has(nick) && tries++ < 20) {
-                nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-            }
-            item.user = nick;
             item.dateLoc = randomDateLoc(this.ipRegion, this.pubWindowHours);
             item.likes = randomCommentLikes();
 
@@ -1610,31 +2802,27 @@ window.switchRightTab = function (mode) {
         },
 
         randomizeAll(includeText = true, overrideAvatarMode = null) {
-            const mode = overrideAvatarMode || document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
+            const baseMode = overrideAvatarMode || document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
             const ipReg = document.getElementById('sel-cmt-ip-region')?.value || this.ipRegion || 'tw-hk-my';
             const pubWin = parseFloat(document.getElementById('sel-cmt-pub-window')?.value) || this.pubWindowHours || 72;
-            this.apiMode = mode;
+            this.apiMode = baseMode;
             this.ipRegion = ipReg;
             this.pubWindowHours = pubWin;
             const usedNames = new Set();
             const usedTexts = new Set();
             const usedAvatars = new Set();
             this.list.forEach((item, idx) => {
+                const oldNick = item.user;
+                const nick = claimUniqueNickname({ preferMaleRatio: 0.86, avoidSet: usedNames });
+                item.user = nick;
                 const seed = `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
                 if (!item.isCustomAvatar || includeText || overrideAvatarMode) {
-                    const nextAv = buildOnlineAvatarUrl(seed, mode, usedAvatars);
+                    const nextAv = buildOnlineAvatarUrl(seed, resolveAvatarModeByNick(nick, baseMode), usedAvatars);
                     usedAvatars.add(nextAv);
                     item.avatar = nextAv;
                     item.isCustomAvatar = false;
                     this.prefetchAvatarDataUrl(item);
                 }
-                let nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-                let tries = 0;
-                while (usedNames.has(nick) && tries++ < 15) {
-                    nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-                }
-                usedNames.add(nick);
-                item.user = nick;
                 item.dateLoc = randomDateLoc(ipReg, pubWin);
                 item.likes = randomCommentLikes();
 
@@ -1643,31 +2831,38 @@ window.switchRightTab = function (mode) {
                         if (rep.isAuthor) {
                             rep.user = this.getAuthorNameStage();
                             if (!rep.isCustomAvatar) rep.avatar = this.getAuthorAvatarSrc();
-                        } else if (!rep.isCustomAvatar || overrideAvatarMode) {
-                            const rAv = buildOnlineAvatarUrl(`${seed}_r_${rIdx}`, mode, usedAvatars);
-                            usedAvatars.add(rAv);
-                            rep.avatar = rAv;
-                            this.prefetchAvatarDataUrl(rep);
+                        } else {
+                            if (!rep.userEditedNick) {
+                                rep.user = claimUniqueNickname({ preferMaleRatio: 0.86, avoidSet: usedNames });
+                            } else if (rep.user) {
+                                usedNames.add(rep.user);
+                            }
+                            if (rep.replyToUser && rep.replyToUser === oldNick) {
+                                rep.replyToUser = item.user;
+                            }
+                            if (!rep.isCustomAvatar || overrideAvatarMode) {
+                                const rAv = buildOnlineAvatarUrl(`${seed}_r_${rIdx}`, resolveAvatarModeByNick(rep.user, baseMode), usedAvatars);
+                                usedAvatars.add(rAv);
+                                rep.avatar = rAv;
+                                this.prefetchAvatarDataUrl(rep);
+                            }
                         }
                     });
                 }
 
                 if (includeText) {
-                    let txt = COMMENT_TEXT_POOL[Math.floor(Math.random() * COMMENT_TEXT_POOL.length)];
-                    tries = 0;
-                    while (usedTexts.has(txt) && tries++ < 15) {
-                        txt = COMMENT_TEXT_POOL[Math.floor(Math.random() * COMMENT_TEXT_POOL.length)];
-                    }
-                    usedTexts.add(txt);
-                    item.text = txt;
+                    item.text = claimUniqueCommentText(usedTexts);
                 }
             });
             this.renderStage();
             this.renderEditor();
+            if (typeof window.refreshCommentDrawerWithGeminiAI === 'function') {
+                window.refreshCommentDrawerWithGeminiAI(this, includeText);
+            }
             if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
         },
 
-        // 🎬 按当前视频/画面标题、话题、热搜词智能生成匹配的评论（自然口语，拒绝每句末尾带表情包）
+        // 🎬 按当前视频/画面标题、话题、热搜词智能生成匹配的评论（85%+ 海外华人男性唯一昵称 + 调用 AI 接口动态换新）
         smartGenerateByScene() {
             const rawDesc = (document.getElementById('in-dy-desc')?.value || document.getElementById('in-m-sub-title')?.value || document.getElementById('in-title')?.value || '').trim();
             const rawTags = (document.getElementById('in-dy-tags')?.value || '').trim();
@@ -1687,18 +2882,18 @@ window.switchRightTab = function (mode) {
             const topic = rawCol || rawFeat || kw1;
 
             const sceneTemplates = [
-                `衝著「${kw1}」點進來的，果然沒讓我失望`,
-                `這段關於${kw1}的演繹真的太到位了，細節滿滿`,
-                `反覆看了三遍，${kw2}那裡處理得真的很絕`,
-                `大數據太懂我了，剛想搜${topic}就刷到了這條`,
-                `注意看畫面裡的細節，導演在${kw1}這裡埋了伏筆`,
-                `表面看是${kw1}，實際上每一句話都在博弈`,
-                `終於刷到完整版了，之前找${topic}找了好久`,
-                `這運鏡和畫面質感真好，完全是電影級別的節奏`,
-                `第一次看覺得節奏快，看懂${kw2}之後真的佩服編劇`,
-                `評論區有沒有懂行的分析一下，最後那個眼神是什麼意思`,
-                `太真實了，把${kw1}那種微妙的氣氛全拍出來了`,
-                `建議把這個系列一口氣看完，前後呼應得太巧妙了`
+                `衝著「${kw1}」點進來的，整段看下來節奏真的沒讓我失望`,
+                `這段關於${kw1}的演繹確實太到位了，每個細節都經得起細看`,
+                `反覆拉進度條看了三遍，${kw2}那裡處理得實在很有水平`,
+                `大數據還是懂我，剛在海外下班想搜${topic}就刷到了這條`,
+                `注意看畫面裡的微表情，導演在${kw1}這裡早就埋了伏筆`,
+                `表面看是在講${kw1}，實際上每一句話都在暗中較勁`,
+                `終於刷到高清完整版了，之前找${topic}這段找了好幾天`,
+                `這運鏡和畫面質感真不錯，完全是電影級別的敘事節奏`,
+                `第一次看覺得節奏快，看懂${kw2}背後意思之後真的佩服編劇`,
+                `評論區有沒有懂行的老哥分析一下，最後那個眼神到底什麼意思`,
+                `太真實了，把${kw1}那種微妙的氣氛完完全全拍出來了`,
+                `建議把這個系列一口氣看完，前後呼應得確實很巧妙`
             ];
 
             const shuffled = sceneTemplates
@@ -1706,7 +2901,7 @@ window.switchRightTab = function (mode) {
                 .map(t => typeof window.toStageTrad === 'function' ? window.toStageTrad(t) : t);
 
             const targetCount = Math.max(6, this.list.length);
-            const mode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
+            const baseMode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
             const ipReg = document.getElementById('sel-cmt-ip-region')?.value || this.ipRegion || 'tw-hk-my';
             const pubWin = parseFloat(document.getElementById('sel-cmt-pub-window')?.value) || this.pubWindowHours || 72;
 
@@ -1716,13 +2911,8 @@ window.switchRightTab = function (mode) {
 
             for (let i = 0; i < targetCount; i++) {
                 const seed = `scene_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
-                let nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-                let tries = 0;
-                while (usedNames.has(nick) && tries++ < 20) {
-                    nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-                }
-                usedNames.add(nick);
-                const av = buildOnlineAvatarUrl(seed, mode, usedAvatars);
+                const nick = claimUniqueNickname({ preferMaleRatio: 0.86, avoidSet: usedNames });
+                const av = buildOnlineAvatarUrl(seed, resolveAvatarModeByNick(nick, baseMode), usedAvatars);
                 usedAvatars.add(av);
                 const item = {
                     id: seed,
@@ -1743,9 +2933,33 @@ window.switchRightTab = function (mode) {
             this.list = newList;
             this.renderStage();
             this.renderEditor();
-            if (!this.isOpen) this.setDrawerOpen(true, false);
+            if (!this.isOpen && !(renderTarget && renderTarget.classList.contains('dy-live-open'))) {
+                this.setDrawerOpen(true, false);
+            }
+            if (typeof window.refreshCommentDrawerWithGeminiAI === 'function') {
+                window.refreshCommentDrawerWithGeminiAI(this, true, `${kw1} ${kw2} ${topic}`);
+            }
+            // ★ 同步更新直播间公屏滚动评论池（自然穿插「名字：文案」与「名字 来了」），并触发直播间 AI 画面匹配
+            const liveDmTextarea = document.getElementById('in-live-danmaku-list');
+            if (liveDmTextarea && newList.length > 0) {
+                const syncedLiveLines = [];
+                const isSimpMode = window.__currentLangMode === 'simp';
+                const joinWord = isSimpMode ? '来了' : '來了';
+                newList.forEach((item, idx) => {
+                    syncedLiveLines.push(`${item.user}：${item.text}`);
+                    if (idx % 3 === 1) {
+                        const jNick = claimUniqueNickname({ preferMaleRatio: 0.86, avoidSet: usedNames });
+                        syncedLiveLines.push(`${jNick} ${joinWord}`);
+                    }
+                });
+                liveDmTextarea.value = syncedLiveLines.join('\n');
+                liveDmTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (typeof window.autoMatchLiveDanmakuByVideoAI === 'function') {
+                window.autoMatchLiveDanmakuByVideoAI(false, null);
+            }
             if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
-            window.showToast(`已根据画面与标题智能生成 ${newList.length} 条自然评论`);
+            window.showToast(`🎬 已根据画面同步生成短视频评论与直播间滚动弹幕（共 ${newList.length} 条）`);
         },
 
         // 📋 批量换行识别导入评论（每行自动识别为一条独立评论，支持覆盖或追加）
@@ -1760,7 +2974,7 @@ window.switchRightTab = function (mode) {
                 return 0;
             }
 
-            const mode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
+            const baseMode = document.getElementById('sel-cmt-avatar-api')?.value || this.apiMode || 'cn-mixed';
             const ipReg = document.getElementById('sel-cmt-ip-region')?.value || this.ipRegion || 'tw-hk-my';
             const pubWin = parseFloat(document.getElementById('sel-cmt-pub-window')?.value) || this.pubWindowHours || 72;
 
@@ -1769,13 +2983,8 @@ window.switchRightTab = function (mode) {
 
             const createdItems = lines.map((lineText, idx) => {
                 const seed = `batch_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
-                let nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-                let tries = 0;
-                while (usedNames.has(nick) && tries++ < 25) {
-                    nick = NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)];
-                }
-                usedNames.add(nick);
-                const av = buildOnlineAvatarUrl(seed, mode, usedAvatars);
+                const nick = claimUniqueNickname({ preferMaleRatio: 0.86, avoidSet: usedNames });
+                const av = buildOnlineAvatarUrl(seed, resolveAvatarModeByNick(nick, baseMode), usedAvatars);
                 usedAvatars.add(av);
                 const stageTxt = typeof window.toStageTrad === 'function' ? window.toStageTrad(lineText) : lineText;
                 const item = {
@@ -3232,8 +4441,45 @@ window.switchRightTab = function (mode) {
         swDyCmtOpenCard.addEventListener('change', (e) => CommentEngine.setDrawerOpen(e.target.checked, true));
     }
 
+    const inDyCmtAreaHeight = document.getElementById('in-dy-cmt-area-height');
+    const btnResetCmtDrawerArea = document.getElementById('btn-reset-cmt-drawer-area');
     const inDyCmtFontScale = document.getElementById('in-dy-cmt-font-scale');
     const btnResetCmtFontScale = document.getElementById('btn-reset-cmt-font-scale');
+    const btnDyCmtStageFontDown = document.getElementById('btn-dy-cmt-stage-font-down');
+    const btnDyCmtStageFontUp = document.getElementById('btn-dy-cmt-stage-font-up');
+    const txtDyCmtStageFont = document.getElementById('txt-dy-cmt-stage-font');
+
+    if (inDyCmtAreaHeight) {
+        inDyCmtAreaHeight.addEventListener('input', (e) => {
+            const hPct = Math.min(82, Math.max(24, parseInt(e.target.value, 10) || 56));
+            const nextTopPct = Number((100 - hPct).toFixed(2));
+            CommentEngine.drawerTopPct = nextTopPct;
+            CommentEngine.isExpanded = nextTopPct <= 29.5;
+            const rt = document.getElementById('render-target');
+            if (rt) rt.classList.toggle('dy-comment-expanded', CommentEngine.isExpanded);
+            CommentEngine.applyDrawerLayoutVars();
+            if (window.PlayerEngine) {
+                if (typeof window.PlayerEngine.updateTransform === 'function') window.PlayerEngine.updateTransform();
+                if (typeof window.PlayerEngine.ensureVideoPlayingIfActive === 'function') window.PlayerEngine.ensureVideoPlayingIfActive(false);
+            }
+            if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        });
+    }
+    if (btnResetCmtDrawerArea) {
+        btnResetCmtDrawerArea.addEventListener('click', () => {
+            CommentEngine.drawerTopPct = null;
+            CommentEngine.isExpanded = false;
+            const rt = document.getElementById('render-target');
+            if (rt) rt.classList.remove('dy-comment-expanded');
+            CommentEngine.applyDrawerLayoutVars();
+            if (window.PlayerEngine) {
+                if (typeof window.PlayerEngine.updateTransform === 'function') window.PlayerEngine.updateTransform();
+                if (typeof window.PlayerEngine.ensureVideoPlayingIfActive === 'function') window.PlayerEngine.ensureVideoPlayingIfActive(false);
+            }
+            if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            window.showToast('📦 已重置评论区区域高度（评论文字大小保持不变）');
+        });
+    }
     if (inDyCmtFontScale) {
         inDyCmtFontScale.addEventListener('input', (e) => {
             CommentEngine.applyFontScale(e.target.value, true);
@@ -3245,19 +4491,39 @@ window.switchRightTab = function (mode) {
     }
     if (btnResetCmtFontScale) {
         btnResetCmtFontScale.addEventListener('click', () => {
-            CommentEngine.drawerTopPct = null;
-            CommentEngine.isExpanded = false;
-            const rt = document.getElementById('render-target');
-            if (rt) rt.classList.remove('dy-comment-expanded');
             CommentEngine.applyFontScale(1.0, true);
-            CommentEngine.applyDrawerLayoutVars();
-            if (window.PlayerEngine) {
-                if (typeof window.PlayerEngine.updateTransform === 'function') window.PlayerEngine.updateTransform();
-                if (typeof window.PlayerEngine.ensureVideoPlayingIfActive === 'function') window.PlayerEngine.ensureVideoPlayingIfActive(false);
-            }
             if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
-            window.showToast('已恢复评论区默认 1.0x 字号与收敛高度');
+            window.showToast('🔠 已恢复评论文字默认 1.0x 字号（评论区区域高度保持不变）');
         });
+    }
+    const stepDyCmtFont = (delta) => {
+        const nextVal = Number(((CommentEngine.fontScale || 1.0) + delta).toFixed(2));
+        CommentEngine.applyFontScale(nextVal, true);
+        if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        window.showToast(`🔠 评论文字字号：${CommentEngine.fontScale.toFixed(2).replace(/\.?0+$/, (m) => (m === '.00' ? '.0' : ''))}x（评论区区域保持不变）`);
+    };
+    if (btnDyCmtStageFontDown) {
+        btnDyCmtStageFontDown.addEventListener('click', (e) => { e.stopPropagation(); stepDyCmtFont(-0.08); });
+    }
+    if (btnDyCmtStageFontUp) {
+        btnDyCmtStageFontUp.addEventListener('click', (e) => { e.stopPropagation(); stepDyCmtFont(0.08); });
+    }
+    if (txtDyCmtStageFont) {
+        txtDyCmtStageFont.addEventListener('click', (e) => {
+            e.stopPropagation();
+            CommentEngine.applyFontScale(1.0, true);
+            if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            window.showToast('🔠 已还原评论文字 1.0x 标准字号');
+        });
+    }
+    if (dyCmtDrawerEl) {
+        dyCmtDrawerEl.addEventListener('wheel', (e) => {
+            if (e.ctrlKey || e.altKey || (e.target && e.target.closest && e.target.closest('#dy-cmt-font-quick-bar'))) {
+                e.preventDefault();
+                e.stopPropagation();
+                stepDyCmtFont(e.deltaY < 0 ? 0.05 : -0.05);
+            }
+        }, { passive: false });
     }
 
     const selCmtAvatarApi = document.getElementById('sel-cmt-avatar-api');
@@ -3265,7 +4531,17 @@ window.switchRightTab = function (mode) {
         selCmtAvatarApi.addEventListener('change', (e) => {
             CommentEngine.apiMode = e.target.value;
             CommentEngine.randomizeAll(false, e.target.value);
-            window.showToast('已更新评论区真实中国风头像风格');
+            window.showToast('🌏 已切换评论区海外华人真实社交头像库风格');
+        });
+    }
+
+    const btnCmtSwitchOverseasMix = document.getElementById('btn-cmt-switch-overseas-mix');
+    if (btnCmtSwitchOverseasMix) {
+        btnCmtSwitchOverseasMix.addEventListener('click', () => {
+            if (selCmtAvatarApi) selCmtAvatarApi.value = 'overseas-mix';
+            CommentEngine.apiMode = 'overseas-mix';
+            CommentEngine.randomizeAll(false, 'overseas-mix');
+            window.showToast('🌏 已将所有评论一键切换为海外华人 IG/小红书真实混搭头像');
         });
     }
 
@@ -3275,7 +4551,7 @@ window.switchRightTab = function (mode) {
             if (selCmtAvatarApi) selCmtAvatarApi.value = 'cn-female';
             CommentEngine.apiMode = 'cn-female';
             CommentEngine.randomizeAll(false, 'cn-female');
-            window.showToast('👩 已将所有评论切换为真实中国女生头像');
+            window.showToast('👩 已将所有评论切换为 INS/小红书真实女生自拍头像');
         });
     }
 
@@ -3285,9 +4561,22 @@ window.switchRightTab = function (mode) {
             if (selCmtAvatarApi) selCmtAvatarApi.value = 'cn-male';
             CommentEngine.apiMode = 'cn-male';
             CommentEngine.randomizeAll(false, 'cn-male');
-            window.showToast('👦 已将所有评论切换为真实中国男生头像');
+            window.showToast('👦 已将所有评论切换为真实潮男/男生日常自拍头像');
         });
     }
+
+    // 首次升级至 v37 海外华人 153+ 真实头像库时，自动刷新一次默认头像池（避免旧缓存停留老头像）
+    try {
+        const AVATAR_UPGRADE_KEY = 'LAYA_OVERSEAS_AVATAR_POOL_V37';
+        if (!localStorage.getItem(AVATAR_UPGRADE_KEY)) {
+            localStorage.setItem(AVATAR_UPGRADE_KEY, '1');
+            setTimeout(() => {
+                if (CommentEngine && typeof CommentEngine.randomizeAll === 'function') {
+                    CommentEngine.randomizeAll(false, 'overseas-mix');
+                }
+            }, 90);
+        }
+    } catch (_avErr) {}
 
     // 绑定评论区回复与跟评后台控制栏 (CMS 可显隐、允许回复、允许发图、回复字数上限、显示跟评区)
     const btnToggleCmtReplyCms = document.getElementById('btn-toggle-cmt-reply-cms');
@@ -3546,14 +4835,17 @@ window.switchRightTab = function (mode) {
     if (btnCmtAddText) {
         btnCmtAddText.addEventListener('click', () => {
             const seed = `new_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            const usedNames = new Set(CommentEngine.list.map(it => it.user));
+            const usedTexts = new Set(CommentEngine.list.map(it => it.text));
+            const nick = claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNames });
             const newItem = {
                 id: seed,
-                user: NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)],
-                text: COMMENT_TEXT_POOL[Math.floor(Math.random() * COMMENT_TEXT_POOL.length)],
+                user: nick,
+                text: claimUniqueCommentText(usedTexts),
                 dateLoc: randomDateLoc(CommentEngine.ipRegion, CommentEngine.pubWindowHours),
                 likes: String(Math.floor(Math.random() * 30) + 1),
                 liked: false,
-                avatar: buildOnlineAvatarUrl(seed, CommentEngine.apiMode),
+                avatar: buildOnlineAvatarUrl(seed, resolveAvatarModeByNick(nick, CommentEngine.apiMode)),
                 image: '',
                 isCustomAvatar: false
             };
@@ -3648,14 +4940,16 @@ window.switchRightTab = function (mode) {
                     const stageInp = document.getElementById('dy-cmt-stage-input');
                     const typedTxt = stageInp ? stageInp.value.trim() : '';
                     if (stageInp) stageInp.value = '';
+                    const usedNames = new Set(CommentEngine.list.map(it => it.user));
+                    const nick = claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNames });
                     const newItem = {
                         id: seed,
-                        user: NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)],
+                        user: nick,
                         text: typedTxt ? (typeof window.toStageTrad === 'function' ? window.toStageTrad(typedTxt) : typedTxt) : '',
                         dateLoc: randomDateLoc(CommentEngine.ipRegion, CommentEngine.pubWindowHours),
                         likes: String(Math.floor(Math.random() * 50) + 1),
                         liked: false,
-                        avatar: buildOnlineAvatarUrl(seed, CommentEngine.apiMode),
+                        avatar: buildOnlineAvatarUrl(seed, resolveAvatarModeByNick(nick, CommentEngine.apiMode)),
                         image: dataUrl,
                         isCustomAvatar: false,
                         replies: []
@@ -3717,14 +5011,16 @@ window.switchRightTab = function (mode) {
         const seed = `post_${Date.now()}`;
         const loc = pickOverseasIpLocation(CommentEngine.ipRegion);
         const stageTxt = rawVal ? (typeof window.toStageTrad === 'function' ? window.toStageTrad(rawVal) : rawVal) : '';
+        const usedNames = new Set(CommentEngine.list.map(it => it.user));
+        const nick = claimUniqueNickname({ preferMaleRatio: 0.85, avoidSet: usedNames });
         const newItem = {
             id: seed,
-            user: NICKNAME_POOL[Math.floor(Math.random() * NICKNAME_POOL.length)],
+            user: nick,
             text: stageTxt,
             dateLoc: loc ? `剛剛 · ${loc}` : '剛剛',
             likes: '1',
             liked: true,
-            avatar: buildOnlineAvatarUrl(seed, CommentEngine.apiMode),
+            avatar: buildOnlineAvatarUrl(seed, resolveAvatarModeByNick(nick, CommentEngine.apiMode)),
             image: imgData,
             isCustomAvatar: false,
             replies: []
@@ -3873,7 +5169,7 @@ window.switchRightTab = function (mode) {
 
     // ★ 1. 顶部标签栏固定高亮「推薦」+ 1秒自动弹回 + 右侧头像关注状态联动 + 底部导航栏固定高亮「視頻」1秒自动弹回
     // 正式版默认关闭直播入口 (false)，测试版开启直播入口 (true)
-    window.__ENABLE_LAYA_LIVE_ENTRY = false;
+    window.__ENABLE_LAYA_LIVE_ENTRY = true;
     window.__layaLiveTabArmed = false;
     let topNavBounceTimer = null;
     let avatarFollowRestoreTimer = null;
@@ -3938,15 +5234,16 @@ window.switchRightTab = function (mode) {
 
                 const armedTip = document.getElementById('dy-live-armed-tip');
 
-                // 处理「直播」标签待进入状态（仅在开启直播入口时生效）
+                // 处理「直播」标签：点击顶部「直播」立即进入直播间，同时右侧编辑栏瞬间跳转到【🔴 直播间专属设置】
                 if (window.__ENABLE_LAYA_LIVE_ENTRY && isLiveTab && renderTarget && renderTarget.classList.contains('mode-mobile-port')) {
-                    window.__layaLiveTabArmed = true;
-                    if (armedTip && !renderTarget.classList.contains('dy-live-open')) {
-                        armedTip.style.display = 'inline-flex';
+                    window.__layaLiveTabArmed = false;
+                    if (armedTip) armedTip.style.display = 'none';
+                    if (typeof window.enterLayaLiveRoom === 'function') {
+                        window.enterLayaLiveRoom();
                     }
-                    window.showToast('🟣 已點選「直播」，點擊下方視頻畫面即可進入直播間');
                 } else {
                     window.__layaLiveTabArmed = false;
+                    if (renderTarget) renderTarget.classList.remove('dy-live-preview');
                     if (armedTip) armedTip.style.display = 'none';
                     if (renderTarget && renderTarget.classList.contains('dy-live-open') && typeof window.exitLayaLiveRoom === 'function') {
                         window.exitLayaLiveRoom(false);
@@ -3969,8 +5266,8 @@ window.switchRightTab = function (mode) {
                     }, 1000);
                 }
 
-                // 若点的不是「推薦」，短暂亮 1 秒后自动弹回「推薦」亮灯（若已进入直播间则保持「直播」亮灯）
-                if (!isRecommendTab) {
+                // 若点的不是「推薦」也不是「直播」，短暂亮 1 秒后自动弹回「推薦」亮灯（若已进入直播间则保持「直播」亮灯）
+                if (!isRecommendTab && !isLiveTab) {
                     topNavBounceTimer = setTimeout(() => {
                         const inLiveNow = renderTarget && renderTarget.classList.contains('dy-live-open');
                         const targetIdx = inLiveNow ? 2 : defaultIndex;
@@ -4039,8 +5336,8 @@ window.switchRightTab = function (mode) {
             applyMobileSkin(val);
             const labelMap = {
                 'douyin': '📱 已切换为：抖音原生短视频风格',
-                'laya': '💎 已切换为：Laya 官方社区风格',
-                'laya-app': '🌸 已切换为：Laya app 端风格'
+                'laya': '💎 已切换为：SuSu 官方社区风格',
+                'laya-app': '🌸 已切换为：SuSu app 端风格'
             };
             window.showToast(labelMap[val] || labelMap['douyin']);
         });
@@ -4079,6 +5376,28 @@ window.switchRightTab = function (mode) {
     const swDySbNotifs = document.getElementById('sw-dy-sb-notifs');
     const swDySbRec = document.getElementById('sw-dy-sb-rec');
 
+    // ★ 需求三升级：顶部通知栏 Laya 小图标控件与三端状态栏舞台节点（支持8种样式切换 + 舞台点击即换 + 自定义上传）
+    const dySbLayaWrap = document.getElementById('dy-sb-laya-wrap');
+    const dySbLayaIcon = document.getElementById('dy-sb-laya-icon');
+    const mSbLayaWrap = document.getElementById('m-sb-laya-wrap');
+    const mSbLayaIcon = document.getElementById('m-sb-laya-icon');
+    const dylSbLayaWrap = document.getElementById('dyl-sb-laya-wrap');
+    const dylSbLayaIcon = document.getElementById('dyl-sb-laya-icon');
+    const swDySbLayaIcon = document.getElementById('sw-dy-sb-laya-icon');
+    const selDySbLayaLogo = document.getElementById('sel-dy-sb-laya-logo');
+    const selDySbLayaSlot = document.getElementById('sel-dy-sb-laya-slot');
+    const sbLayaPresetBar = document.getElementById('sb-laya-preset-bar');
+    const btnDySbLayaCycle = document.getElementById('btn-dy-sb-laya-cycle');
+    const btnDySbLayaUpload = document.getElementById('btn-dy-sb-laya-upload');
+    const upDySbLayaCustom = document.getElementById('up-dy-sb-laya-custom');
+    const inDySbLayaSize = document.getElementById('in-dy-sb-laya-size');
+    const txtDySbLayaSize = document.getElementById('txt-dy-sb-laya-size');
+    const inDySbLayaX = document.getElementById('in-dy-sb-laya-x');
+    const txtDySbLayaX = document.getElementById('txt-dy-sb-laya-x');
+    const inDySbLayaY = document.getElementById('in-dy-sb-laya-y');
+    const txtDySbLayaY = document.getElementById('txt-dy-sb-laya-y');
+    const btnDySbLayaReset = document.getElementById('btn-dy-sb-laya-reset');
+
     // 状态栏舞台 DOM
     const dySbTime = document.getElementById('dy-sb-time');
     const dySbRec = document.getElementById('dy-sb-rec');
@@ -4112,12 +5431,11 @@ window.switchRightTab = function (mode) {
         'iphone16': {
             name: '🍎 iPhone 16 Pro Max (纯净全面屏默认)',
             cutout: 'none',
-            cutout: 'none',
             signal: 'single-4',
             net: 'wifi',
             carrier: '',
             loc: true, speed: false, bt: false, alarm: false, mute: false,
-            hd: false, vpn: false, nfc: false, dnd: false, notifs: false, rec: false,
+            hd: false, vpn: false, nfc: false, dnd: false, notifs: true, rec: false,
             batPct: true
         },
         'iphone16-music': {
@@ -4127,7 +5445,7 @@ window.switchRightTab = function (mode) {
             net: '5g',
             carrier: '',
             loc: true, speed: false, bt: true, alarm: false, mute: false,
-            hd: false, vpn: false, nfc: false, dnd: false, notifs: false, rec: false,
+            hd: false, vpn: false, nfc: false, dnd: false, notifs: true, rec: false,
             batPct: true
         },
         'iphone14': {
@@ -4137,7 +5455,7 @@ window.switchRightTab = function (mode) {
             net: 'wifi',
             carrier: '',
             loc: true, speed: false, bt: false, alarm: false, mute: false,
-            hd: false, vpn: false, nfc: false, dnd: false, notifs: false, rec: false,
+            hd: false, vpn: false, nfc: false, dnd: false, notifs: true, rec: false,
             batPct: false
         },
         'huawei-mate60': {
@@ -4202,6 +5520,302 @@ window.switchRightTab = function (mode) {
         }
     };
 
+    // ★ V62 升级：手机顶部状态栏真实软件通知小图标库（单色矢量高清渲染，100% 还原真机状态栏质感，支持手动点选、系统随机、用户自己上传图标）
+    const CUSTOM_SB_APP_ICONS_KEY = 'LAYA_CUSTOM_SB_APP_ICONS_V1';
+    const ACTIVE_SB_APP_ICONS_KEY = 'LAYA_ACTIVE_SB_APP_ICONS_V1';
+    const LAST_SB_SNAPSHOT_KEY = 'LAYA_LAST_SB_SNAPSHOT_V2';
+
+    const STATUS_BAR_APP_ICONS = [
+        {
+            key: 'x',
+            label: 'X (推特)',
+            weight: 3,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>'
+        },
+        {
+            key: 'ins',
+            label: 'Ins',
+            weight: 3,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.6" y="2.6" width="18.8" height="18.8" rx="5.2"/><circle cx="12" cy="12" r="4.3"/><circle cx="17.4" cy="6.6" r="1.25" fill="currentColor" stroke="none"/></svg>'
+        },
+        {
+            key: 'sms',
+            label: '短信',
+            weight: 3,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M20 2H4C2.9 2 2 2.9 2 4v17.2l3.8-3.2H20c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM7 9h10v1.8H7V9zm6 4.5H7v-1.8h6v1.8zm4-7.2H7V4.5h10v1.8z"/></svg>'
+        },
+        {
+            key: 'whatsapp',
+            label: 'WhatsApp',
+            weight: 3,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.01c-.24.68-1.4 1.3-1.95 1.38-.5.08-1.13.11-1.83-.11-.42-.14-.97-.32-1.67-.62-2.94-1.27-4.86-4.23-5.01-4.43-.15-.2-1.2-1.59-1.2-3.04 0-1.45.76-2.16 1.03-2.46.27-.3.59-.37.79-.37.2 0 .4 0 .57.01.18.01.43-.07.67.51.25.59.84 2.05.91 2.2.07.15.12.32.02.52-.1.2-.15.32-.3.49-.15.17-.31.38-.45.51-.15.15-.3.31-.13.6.17.3.76 1.25 1.63 2.03 1.12 1 2.06 1.31 2.36 1.46.3.15.47.12.64-.07.17-.2.74-.86.94-1.16.2-.3.4-.25.67-.15.27.1 1.73.81 2.02.96.3.15.49.22.57.35.07.12.07.71-.17 1.39z"/></svg>'
+        },
+        {
+            key: 'telegram',
+            label: 'TG 纸飞机',
+            weight: 3,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M21.94 3.66c.26-1.12-.41-1.56-1.42-1.18L2.58 9.41c-1.22.48-1.2 1.16-.21 1.46l4.59 1.43 10.64-6.71c.5-.31.96-.14.58.2l-8.62 7.78-.33 4.74c.48 0 .69-.22.96-.48l2.3-2.24 4.79 3.53c.88.49 1.51.24 1.73-.81l3.13-14.65z"/></svg>'
+        },
+        {
+            key: 'line',
+            label: 'LINE',
+            weight: 2,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2.5c-5.52 0-10 3.64-10 8.13 0 4.02 3.56 7.39 8.37 8.02.33.07.77.22.88.51.1.26.07.67.03.93l-.14.86c-.04.26-.2 1.02.89.56 1.09-.46 5.89-3.47 8.04-5.94C21.38 14.02 22 12.18 22 10.63c0-4.49-4.48-8.13-10-8.13zm-4.1 10.8H5.65a.55.55 0 0 1-.55-.55V8.7a.55.55 0 1 1 1.1 0v3.5H7.9a.55.55 0 1 1 0 1.1zm2.05-.55a.55.55 0 1 1-1.1 0V8.7a.55.55 0 1 1 1.1 0v4.05zm4.65 0a.55.55 0 0 1-.99.33l-1.91-2.6v2.27a.55.55 0 1 1-1.1 0V8.7a.55.55 0 0 1 .99-.33l1.91 2.6V8.7a.55.55 0 1 1 1.1 0v4.05zm3.75-2.58a.55.55 0 1 1 0 1.1h-1.6v.93h1.6a.55.55 0 1 1 0 1.1h-2.15a.55.55 0 0 1-.55-.55V8.7c0-.3.25-.55.55-.55h2.15a.55.55 0 1 1 0 1.1h-1.6v.92h1.6z"/></svg>'
+        },
+        {
+            key: 'gmail',
+            label: 'Gmail 邮件',
+            weight: 2,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4.2-8 5-8-5V6l8 5 8-5v2.2z"/></svg>'
+        },
+        {
+            key: 'messenger',
+            label: 'Messenger',
+            weight: 2,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2C6.36 2 2 6.13 2 11.7c0 2.91 1.19 5.44 3.14 7.17.16.14.26.35.27.57l.05 1.78c.02.57.61.94 1.13.71l1.98-.87c.17-.08.36-.1.55-.05.91.25 1.87.39 2.88.39 5.64 0 10-4.13 10-9.7C22 6.13 17.64 2 12 2zm5.8 7.56-2.9 4.61c-.46.73-1.45.91-2.13.4l-2.3-1.72a.6.6 0 0 0-.72 0l-3.1 2.35c-.41.31-.95-.18-.68-.62l2.9-4.61c.46-.73 1.45-.91 2.13-.4l2.3 1.72a.6.6 0 0 0 .72 0l3.1-2.35c.41-.31.95.18.68.62z"/></svg>'
+        },
+        {
+            key: 'youtube',
+            label: 'YouTube',
+            weight: 2,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M21.58 7.19a2.75 2.75 0 0 0-1.94-1.95C17.93 4.78 12 4.78 12 4.78s-5.93 0-7.64.46a2.75 2.75 0 0 0-1.94 1.95C1.96 8.9 1.96 12 1.96 12s0 3.1.46 4.81a2.75 2.75 0 0 0 1.94 1.95c1.71.46 7.64.46 7.64.46s5.93 0 7.64-.46a2.75 2.75 0 0 0 1.94-1.95c.46-1.71.46-4.81.46-4.81s0-3.1-.46-4.81zM9.95 15.02V8.98L15.22 12l-5.27 3.02z"/></svg>'
+        },
+        {
+            key: 'tiktok',
+            label: 'TikTok',
+            weight: 2,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.29 0 .58.04.85.13V9.4a6.33 6.33 0 0 0-1-.08A6.34 6.34 0 0 0 3 15.66 6.34 6.34 0 0 0 9.33 22a6.34 6.34 0 0 0 6.34-6.34V9.05a8.16 8.16 0 0 0 4.77 1.52V7.12a4.85 4.85 0 0 1-.85-.43z"/></svg>'
+        },
+        {
+            key: 'discord',
+            label: 'Discord',
+            weight: 1,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.44.87-.61 1.25a18.27 18.27 0 0 0-5.48 0 12.64 12.64 0 0 0-.62-1.25.08.08 0 0 0-.08-.04c-1.7.29-3.35.81-4.89 1.52a.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 5.99 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.08.08 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.07 0a.08.08 0 0 1 .08.01c.12.1.25.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.65-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.37 1.22 2a.08.08 0 0 0 .08.03 19.84 19.84 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03zM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42z"/></svg>'
+        },
+        {
+            key: 'facebook',
+            label: 'Facebook',
+            weight: 2,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z"/></svg>'
+        },
+        {
+            key: 'wechat',
+            label: '微信',
+            weight: 2,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8.7 4C4.45 4 1 6.91 1 10.5c0 2.02 1.09 3.83 2.81 5.02l-.71 2.14 2.49-1.25c.98.38 2.02.59 3.11.59.33 0 .66-.02.98-.06-.21-.67-.33-1.38-.33-2.12 0-3.82 3.63-6.92 8.11-6.92.34 0 .68.02 1.01.06C17.65 5.67 13.59 4 8.7 4zm-2.55 4.8a1.05 1.05 0 1 1 0-2.1 1.05 1.05 0 0 1 0 2.1zm4.9 0a1.05 1.05 0 1 1 0-2.1 1.05 1.05 0 0 1 0 2.1zm5.95.6c-3.87 0-7 2.6-7 5.8s3.13 5.8 7 5.8c.86 0 1.69-.13 2.46-.37l2.04 1.02-.56-1.72c1.27-.96 2.06-2.36 2.06-3.93 0-3.2-3.13-5.8-7-5.8zm-2.25 4.4a.88.88 0 1 1 0-1.75.88.88 0 0 1 0 1.75zm4.5 0a.88.88 0 1 1 0-1.75.88.88 0 0 1 0 1.75z"/></svg>'
+        },
+        {
+            key: 'missed_call',
+            label: '未接来电',
+            weight: 1,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" class="dy-sb-notif-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M19.59 7 12 14.59 6.41 9H11V7H3v8h2v-4.59l7 7 9-9L19.59 7z"/></svg>'
+        }
+    ];
+
+    let customSbAppIconsList = (() => {
+        try {
+            const arr = JSON.parse(localStorage.getItem(CUSTOM_SB_APP_ICONS_KEY) || '[]');
+            if (Array.isArray(arr)) return arr.filter(it => it && it.key && it.dataUrl);
+        } catch (e) {}
+        return [];
+    })();
+
+    let activeSbAppIconKeys = (() => {
+        try {
+            const arr = JSON.parse(localStorage.getItem(ACTIVE_SB_APP_ICONS_KEY) || '[]');
+            if (Array.isArray(arr) && arr.length > 0) return arr.map(String).slice(0, 5);
+        } catch (e) {}
+        return ['x', 'ins', 'sms'];
+    })();
+
+    function saveCustomSbAppIcons() {
+        try {
+            localStorage.setItem(CUSTOM_SB_APP_ICONS_KEY, JSON.stringify(customSbAppIconsList.slice(0, 16)));
+        } catch (e) {}
+    }
+
+    function saveActiveSbAppIcons() {
+        try {
+            localStorage.setItem(ACTIVE_SB_APP_ICONS_KEY, JSON.stringify(activeSbAppIconKeys.slice(0, 5)));
+        } catch (e) {}
+    }
+
+    function getAllAvailableSbAppIcons() {
+        const customMapped = customSbAppIconsList.map(it => ({
+            key: it.key,
+            label: it.label || '自定图标',
+            weight: 2,
+            isCustom: true,
+            dataUrl: it.dataUrl
+        }));
+        return [...STATUS_BAR_APP_ICONS, ...customMapped];
+    }
+
+    function buildSbNotifIconMarkup(keysArr) {
+        const allItems = getAllAvailableSbAppIcons();
+        const itemMap = new Map(allItems.map(it => [it.key, it]));
+        const validKeys = (Array.isArray(keysArr) ? keysArr : []).filter(k => itemMap.has(k)).slice(0, 5);
+        return validKeys.map(k => {
+            const meta = itemMap.get(k);
+            if (!meta) return '';
+            if (meta.isCustom && meta.dataUrl) {
+                return `<img class="dy-sb-notif-custom-img" src="${meta.dataUrl}" alt="${meta.label}" data-app-key="${meta.key}">`;
+            }
+            return meta.svg;
+        }).join('');
+    }
+
+    function pickRandomSbAppIconCombo(avoidComboStr = '') {
+        const allItems = getAllAvailableSbAppIcons();
+        if (!allItems.length) return ['x', 'ins'];
+        const weightedPool = [];
+        allItems.forEach(it => {
+            const w = Math.max(1, it.weight || 1);
+            for (let i = 0; i < w; i++) weightedPool.push(it.key);
+        });
+        // 随机挑 1 ~ 3 个真实软件通知图标，保证与上一次组合完全不同
+        const countChoices = [2, 2, 3, 3, 1, 2];
+        for (let attempt = 0; attempt < 25; attempt++) {
+            const targetLen = Math.min(allItems.length, countChoices[Math.floor(Math.random() * countChoices.length)]);
+            const picked = [];
+            let guard = 0;
+            while (picked.length < targetLen && guard++ < 40) {
+                const k = weightedPool[Math.floor(Math.random() * weightedPool.length)];
+                if (!picked.includes(k)) picked.push(k);
+            }
+            const sig = picked.join(',');
+            if (sig && sig !== avoidComboStr) {
+                return picked;
+            }
+        }
+        return ['x', 'ins'];
+    }
+
+    const mSbNotifs = document.getElementById('m-sb-notifs');
+    const dylSbNotifs = document.getElementById('dyl-sb-notifs');
+    const sbAppIconsPicker = document.getElementById('sb-app-icons-picker');
+    const btnSbAppRandom = document.getElementById('btn-sb-app-random');
+    const btnSbAppUpload = document.getElementById('btn-sb-app-upload');
+    const upSbAppCustom = document.getElementById('up-sb-app-custom');
+    const btnSbAppClear = document.getElementById('btn-sb-app-clear');
+    const btnDySbRandAll = document.getElementById('btn-dy-sb-rand-all');
+    const swDySbLockRefresh = document.getElementById('sw-dy-sb-lock-refresh');
+
+    function syncSbAppIconsPickerUI() {
+        if (!sbAppIconsPicker) return;
+        const showNotifs = !!(swDySbNotifs && swDySbNotifs.checked);
+        sbAppIconsPicker.querySelectorAll('.sb-app-chip[data-app-key]').forEach(chip => {
+            const k = chip.dataset.appKey;
+            chip.classList.toggle('is-active', showNotifs && activeSbAppIconKeys.includes(k));
+        });
+    }
+
+    function renderSbAppIconsPicker() {
+        if (!sbAppIconsPicker) return;
+        sbAppIconsPicker.innerHTML = '';
+
+        // 1) 首枚「🎲 随机加一个」快捷芯片：点一下系统就自动随机加一个不重复软件图标
+        const randAddChip = document.createElement('button');
+        randAddChip.type = 'button';
+        randAddChip.className = 'sb-app-chip sb-app-chip-rand-one';
+        randAddChip.title = '点击让系统随机加一个不重复的软件图标到状态栏';
+        randAddChip.innerHTML = '<span>🎲 随机加一个</span>';
+        randAddChip.addEventListener('click', () => {
+            const allKeys = getAllAvailableSbAppIcons().map(it => it.key);
+            const unused = allKeys.filter(k => !activeSbAppIconKeys.includes(k));
+            if (swDySbNotifs) swDySbNotifs.checked = true;
+            if (unused.length > 0) {
+                const nextK = unused[Math.floor(Math.random() * unused.length)];
+                if (activeSbAppIconKeys.length >= 4) {
+                    activeSbAppIconKeys = [...activeSbAppIconKeys.slice(1), nextK];
+                } else {
+                    activeSbAppIconKeys = [...activeSbAppIconKeys, nextK];
+                }
+            } else {
+                activeSbAppIconKeys = pickRandomSbAppIconCombo(activeSbAppIconKeys.join(','));
+            }
+            saveActiveSbAppIcons();
+            renderDyStatusBar();
+            triggerSaveStorage();
+            const meta = getAllAvailableSbAppIcons().find(it => it.key === activeSbAppIconKeys[activeSbAppIconKeys.length - 1]);
+            window.showToast(`🎲 已随机加入状态栏图标：${meta ? meta.label : ''}`);
+        });
+        sbAppIconsPicker.appendChild(randAddChip);
+
+        // 2) 全部真实软件图标 + 用户自定义上传图标芯片（点击可手动加入/取消）
+        getAllAvailableSbAppIcons().forEach(item => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'sb-app-chip';
+            chip.dataset.appKey = item.key;
+            chip.title = item.isCustom
+                ? `点击开启/取消「${item.label}」（右键可删除该自定图标）`
+                : `点击在手机顶部状态栏加入/取消「${item.label}」图标`;
+            const iconHtml = item.isCustom
+                ? `<img class="dy-sb-notif-custom-img" src="${item.dataUrl}" alt="${item.label}">`
+                : item.svg;
+            chip.innerHTML = `${iconHtml}<span>${item.label}</span>`;
+
+            chip.addEventListener('click', () => {
+                if (swDySbNotifs && !swDySbNotifs.checked) {
+                    swDySbNotifs.checked = true;
+                }
+                if (activeSbAppIconKeys.includes(item.key)) {
+                    activeSbAppIconKeys = activeSbAppIconKeys.filter(k => k !== item.key);
+                    if (activeSbAppIconKeys.length === 0 && swDySbNotifs) {
+                        swDySbNotifs.checked = false;
+                    }
+                    window.showToast(`已从状态栏移除「${item.label}」`);
+                } else {
+                    if (activeSbAppIconKeys.length >= 5) {
+                        activeSbAppIconKeys = [...activeSbAppIconKeys.slice(1), item.key];
+                    } else {
+                        activeSbAppIconKeys = [...activeSbAppIconKeys, item.key];
+                    }
+                    window.showToast(`✨ 已加入状态栏图标：${item.label}`);
+                }
+                saveActiveSbAppIcons();
+                renderDyStatusBar();
+                triggerSaveStorage();
+            });
+
+            if (item.isCustom) {
+                chip.addEventListener('contextmenu', (e) => {
+                    e.preventDefault();
+                    customSbAppIconsList = customSbAppIconsList.filter(c => c.key !== item.key);
+                    activeSbAppIconKeys = activeSbAppIconKeys.filter(k => k !== item.key);
+                    saveCustomSbAppIcons();
+                    saveActiveSbAppIcons();
+                    renderSbAppIconsPicker();
+                    renderDyStatusBar();
+                    triggerSaveStorage();
+                    window.showToast(`🗑️ 已删除自定义图标「${item.label}」`);
+                });
+            }
+
+            sbAppIconsPicker.appendChild(chip);
+        });
+
+        syncSbAppIconsPickerUI();
+    }
+
+    function randomizeSbAppIconsNow(showNotice = true) {
+        const prevSig = activeSbAppIconKeys.join(',');
+        activeSbAppIconKeys = pickRandomSbAppIconCombo(prevSig);
+        if (swDySbNotifs) swDySbNotifs.checked = true;
+        saveActiveSbAppIcons();
+        renderDyStatusBar();
+        if (!window.__isAutoRandomizing) triggerSaveStorage();
+        if (showNotice) {
+            const labels = activeSbAppIconKeys
+                .map(k => (getAllAvailableSbAppIcons().find(it => it.key === k) || {}).label)
+                .filter(Boolean)
+                .join(' + ');
+            window.showToast(`🎲 已随机切换状态栏通知图标：${labels}`);
+        }
+    }
+    window.randomizeSbAppIconsNow = randomizeSbAppIconsNow;
+
     function renderDyStatusBar() {
         if (!dyStatusBar) return;
 
@@ -4241,10 +5855,102 @@ window.switchRightTab = function (mode) {
             dySbCarrier.style.display = carrierVal ? 'inline-block' : 'none';
         }
 
-        // 5. 左侧与右侧小状态图标显隐
+        // 5. 左侧与右侧小状态图标显隐 + 多软件真实通知图标渲染（三端状态栏同步）
         if (dySbLoc) dySbLoc.style.display = (swDySbLoc && swDySbLoc.checked) ? 'inline-block' : 'none';
         if (dySbDnd) dySbDnd.style.display = (swDySbDnd && swDySbDnd.checked) ? 'inline-block' : 'none';
-        if (dySbNotifs) dySbNotifs.style.display = (swDySbNotifs && swDySbNotifs.checked) ? 'inline-flex' : 'none';
+        const showAppNotifs = !!(swDySbNotifs && swDySbNotifs.checked) && activeSbAppIconKeys.length > 0;
+        const notifMarkup = showAppNotifs ? buildSbNotifIconMarkup(activeSbAppIconKeys) : '';
+        if (dySbNotifs) {
+            dySbNotifs.innerHTML = notifMarkup;
+            dySbNotifs.style.display = (showAppNotifs && notifMarkup) ? 'inline-flex' : 'none';
+        }
+        if (mSbNotifs) {
+            mSbNotifs.innerHTML = notifMarkup;
+            mSbNotifs.style.display = (showAppNotifs && notifMarkup) ? 'inline-flex' : 'none';
+        }
+        if (dylSbNotifs) {
+            dylSbNotifs.innerHTML = notifMarkup;
+            dylSbNotifs.style.display = (showAppNotifs && notifMarkup) ? 'inline-flex' : 'none';
+        }
+        syncSbAppIconsPickerUI();
+
+        // 5.2 ★ 需求三升级：顶部通知栏可切换 Laya 小图标（默认紫色 Laya2.png，支持8款样式、舞台单击切换、拖拽调位置、滚轮调大小、三端同步）
+        const showLayaSb = !swDySbLayaIcon || swDySbLayaIcon.checked;
+        const sbLogoKey = (selDySbLayaLogo && selDySbLayaLogo.value) ? selDySbLayaLogo.value : 'Laya2.png';
+        const sbFastSrc = getStatusBarLayaIconSrc(sbLogoKey, false);
+        const layaSizePx = Math.min(19, Math.max(9, parseFloat(inDySbLayaSize ? inDySbLayaSize.value : '12.5') || 12.5));
+
+        if (dySbLayaWrap) {
+            dySbLayaWrap.style.display = showLayaSb ? 'inline-flex' : 'none';
+            if (dySbLayaIcon && dySbLayaIcon.getAttribute('src') !== sbFastSrc) {
+                dySbLayaIcon.src = sbFastSrc;
+            }
+            const slotMode = (selDySbLayaSlot && selDySbLayaSlot.value) ? selDySbLayaSlot.value : 'after-time';
+            const leftBox = dyStatusBar.querySelector('.dy-sb-left');
+            const rightBox = dyStatusBar.querySelector('.dy-sb-right');
+            if (slotMode === 'before-time' && leftBox && dySbLayaWrap.previousElementSibling !== null) {
+                leftBox.insertBefore(dySbLayaWrap, leftBox.firstChild);
+            } else if (slotMode === 'after-time' && leftBox && dySbCarrier) {
+                if (dySbCarrier.nextSibling !== dySbLayaWrap) {
+                    leftBox.insertBefore(dySbLayaWrap, dySbCarrier.nextSibling);
+                }
+            } else if (slotMode === 'after-notifs' && leftBox) {
+                if (leftBox.lastElementChild !== dySbLayaWrap) {
+                    leftBox.appendChild(dySbLayaWrap);
+                }
+            } else if (slotMode === 'before-right' && rightBox) {
+                if (rightBox.firstElementChild !== dySbLayaWrap) {
+                    rightBox.insertBefore(dySbLayaWrap, rightBox.firstChild);
+                }
+            }
+
+            const rawGapX = Math.min(85, Math.max(0, parseFloat(inDySbLayaX ? inDySbLayaX.value : '2') || 0));
+            const offY = Math.min(5, Math.max(-5, parseFloat(inDySbLayaY ? inDySbLayaY.value : '0') || 0));
+
+            // 计算状态栏中间可用弹性空隙，防止过大 X 挤压右侧电量/信号文字
+            let safeGapX = rawGapX;
+            const barW = dyStatusBar.clientWidth || 360;
+            if (barW > 120) {
+                const maxSafeGap = Math.max(6, Math.round(barW * 0.28));
+                safeGapX = Math.min(rawGapX, maxSafeGap);
+            }
+
+            dySbLayaWrap.style.setProperty('--sb-laya-size', `${layaSizePx}px`);
+            if (slotMode === 'before-time' || slotMode === 'before-right') {
+                dySbLayaWrap.style.setProperty('--sb-laya-gap-l', '0px');
+                dySbLayaWrap.style.setProperty('--sb-laya-gap-r', `${Math.max(2, safeGapX)}px`);
+            } else {
+                dySbLayaWrap.style.setProperty('--sb-laya-gap-l', `${safeGapX}px`);
+                dySbLayaWrap.style.setProperty('--sb-laya-gap-r', '0px');
+            }
+            dySbLayaWrap.style.setProperty('--sb-laya-y', `${offY}px`);
+
+            if (txtDySbLayaSize) txtDySbLayaSize.textContent = `${layaSizePx}px`;
+            if (txtDySbLayaX) txtDySbLayaX.textContent = `${Math.round(rawGapX)}px`;
+            if (txtDySbLayaY) txtDySbLayaY.textContent = `${offY}px`;
+        }
+
+        // 同步手机横屏影音模式 (#m-sb-laya-wrap) 与竖屏全屏观看模式 (#dyl-sb-laya-wrap) 的状态栏 Laya 小图标
+        if (mSbLayaWrap) {
+            mSbLayaWrap.style.display = showLayaSb ? 'inline-flex' : 'none';
+            mSbLayaWrap.style.setProperty('--sb-laya-size', `${Math.min(18, Math.max(10, Math.round(layaSizePx + 1.5)))}px`);
+            if (mSbLayaIcon && mSbLayaIcon.getAttribute('src') !== sbFastSrc) {
+                mSbLayaIcon.src = sbFastSrc;
+            }
+        }
+        if (dylSbLayaWrap) {
+            dylSbLayaWrap.style.display = showLayaSb ? 'inline-flex' : 'none';
+            dylSbLayaWrap.style.setProperty('--sb-laya-size', `${Math.min(18, Math.max(10, Math.round(layaSizePx + 1)))}px`);
+            if (dylSbLayaIcon && dylSbLayaIcon.getAttribute('src') !== sbFastSrc) {
+                dylSbLayaIcon.src = sbFastSrc;
+            }
+        }
+
+        if (sbLayaPresetBar) {
+            sbLayaPresetBar.querySelectorAll('.sb-laya-chip').forEach(chip => {
+                chip.classList.toggle('is-active', chip.dataset.sbKey === sbLogoKey && showLayaSb);
+            });
+        }
 
         if (dySbNetspeed) {
             dySbNetspeed.textContent = (inDySbSpeed && inDySbSpeed.value) ? inDySbSpeed.value : '3.6M/s';
@@ -4413,7 +6119,8 @@ window.switchRightTab = function (mode) {
         swDyStatusBar, selDyCutout, selDySbSignal, selDySbNet, selDySbCarrier,
         swDySbBatPct, swDySbCharging, swDySbLowpower, swDySbLoc, swDySbSpeed,
         swDySbBt, swDySbAlarm, swDySbMute, swDySbHd, swDySbVpn, swDySbNfc,
-        swDySbDnd, swDySbNotifs, swDySbRec
+        swDySbDnd, swDySbNotifs, swDySbRec,
+        swDySbLayaIcon, selDySbLayaLogo, selDySbLayaSlot
     ].forEach(el => {
         if (el) {
             el.addEventListener('change', () => {
@@ -4423,13 +6130,350 @@ window.switchRightTab = function (mode) {
         }
     });
 
-    [inDySbTime, inDySbSpeed, inDySbBattery].forEach(el => {
+    [inDySbTime, inDySbSpeed, inDySbBattery, inDySbLayaSize, inDySbLayaX, inDySbLayaY].forEach(el => {
         if (el) {
             el.addEventListener('input', () => {
                 renderDyStatusBar();
                 triggerSaveStorage();
             });
         }
+    });
+
+    function buildSbLayaPresetChips() {
+        if (!sbLayaPresetBar) return;
+        sbLayaPresetBar.innerHTML = '';
+        SB_LAYA_PRESET_META.forEach(item => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'sb-laya-chip';
+            btn.dataset.sbKey = item.key;
+            btn.title = item.fullLabel;
+            const img = document.createElement('img');
+            img.alt = item.shortLabel;
+            img.src = getStatusBarLayaIconSrc(item.key, false);
+            const span = document.createElement('span');
+            span.textContent = item.shortLabel;
+            btn.appendChild(img);
+            btn.appendChild(span);
+            btn.addEventListener('click', () => {
+                if (item.key === 'custom' && !customLogoDB['custom_sb']) {
+                    if (upDySbLayaCustom) upDySbLayaCustom.click();
+                    return;
+                }
+                if (swDySbLayaIcon) swDySbLayaIcon.checked = true;
+                if (selDySbLayaLogo) selDySbLayaLogo.value = item.key;
+                renderDyStatusBar();
+                triggerSaveStorage();
+                window.showToast(`✨ 已切换通知栏图标：${item.fullLabel}`);
+            });
+            sbLayaPresetBar.appendChild(btn);
+        });
+        renderDyStatusBar();
+    }
+
+    function cycleStatusBarLayaIcon(showMsg = true) {
+        const availableKeys = SB_LAYA_PRESET_META
+            .map(m => m.key)
+            .filter(k => k !== 'custom' || !!customLogoDB['custom_sb']);
+        if (!availableKeys.length) return;
+        if (swDySbLayaIcon && !swDySbLayaIcon.checked) {
+            swDySbLayaIcon.checked = true;
+        }
+        const curKey = (selDySbLayaLogo && selDySbLayaLogo.value) ? selDySbLayaLogo.value : 'Laya2.png';
+        const curIdx = availableKeys.indexOf(curKey);
+        const nextKey = availableKeys[(curIdx + 1) % availableKeys.length];
+        if (selDySbLayaLogo) selDySbLayaLogo.value = nextKey;
+        renderDyStatusBar();
+        triggerSaveStorage();
+        if (showMsg) {
+            const meta = SB_LAYA_PRESET_META.find(m => m.key === nextKey);
+            window.showToast(`🔄 已切换通知栏小图标：${meta ? meta.fullLabel : nextKey}`);
+        }
+    }
+    window.cycleStatusBarLayaIcon = cycleStatusBarLayaIcon;
+
+    buildSbLayaPresetChips();
+    renderSbAppIconsPicker();
+
+    if (btnSbAppRandom) {
+        btnSbAppRandom.addEventListener('click', () => {
+            randomizeSbAppIconsNow(true);
+        });
+    }
+
+    if (btnSbAppClear) {
+        btnSbAppClear.addEventListener('click', () => {
+            activeSbAppIconKeys = [];
+            if (swDySbNotifs) swDySbNotifs.checked = false;
+            saveActiveSbAppIcons();
+            renderDyStatusBar();
+            triggerSaveStorage();
+            window.showToast('已清空状态栏软件通知图标，可随时点选或随机恢复');
+        });
+    }
+
+    if (btnSbAppUpload && upSbAppCustom) {
+        btnSbAppUpload.addEventListener('click', () => upSbAppCustom.click());
+        upSbAppCustom.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const rawName = String(file.name || '自定').replace(/\.[^.]+$/, '').slice(0, 6) || '自定';
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                const rawUrl = evt.target && evt.target.result ? String(evt.target.result) : '';
+                if (!rawUrl) return;
+                const img = new Image();
+                img.onload = () => {
+                    let finalDataUrl = rawUrl;
+                    try {
+                        const c = document.createElement('canvas');
+                        c.width = 64;
+                        c.height = 64;
+                        const cx = c.getContext('2d');
+                        cx.imageSmoothingEnabled = true;
+                        cx.imageSmoothingQuality = 'high';
+                        cx.drawImage(img, 0, 0, 64, 64);
+                        finalDataUrl = c.toDataURL('image/png');
+                    } catch (_err) {}
+                    const newKey = `custom_app_${Date.now().toString(36)}`;
+                    customSbAppIconsList.push({
+                        key: newKey,
+                        label: rawName,
+                        dataUrl: finalDataUrl
+                    });
+                    if (customSbAppIconsList.length > 16) {
+                        customSbAppIconsList = customSbAppIconsList.slice(-16);
+                    }
+                    saveCustomSbAppIcons();
+                    if (swDySbNotifs) swDySbNotifs.checked = true;
+                    if (activeSbAppIconKeys.length >= 5) {
+                        activeSbAppIconKeys = [...activeSbAppIconKeys.slice(1), newKey];
+                    } else {
+                        activeSbAppIconKeys = [...activeSbAppIconKeys, newKey];
+                    }
+                    saveActiveSbAppIcons();
+                    renderSbAppIconsPicker();
+                    renderDyStatusBar();
+                    triggerSaveStorage();
+                    window.showToast(`✅ 已添加你上传的软件图标「${rawName}」到状态栏！`);
+                };
+                img.src = rawUrl;
+            };
+            reader.readAsDataURL(file);
+            e.target.value = '';
+        });
+    }
+
+    // 支持直接在舞台状态栏点击软件通知图标组 -> 一键随机换一批真实软件图标并定位右侧面板
+    [dySbNotifs, mSbNotifs, dylSbNotifs].forEach(notifEl => {
+        if (!notifEl) return;
+        notifEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            randomizeSbAppIconsNow(true);
+            if (typeof window.locateSidebarControl === 'function') {
+                window.locateSidebarControl({
+                    tab: 'dy',
+                    cardId: 'card-dy-statusbar',
+                    targetSelector: '#sb-app-icons-picker',
+                    highlightSelector: '#box-dy-sb-app-notifs'
+                });
+            }
+        });
+    });
+
+    if (btnDySbRandAll) {
+        btnDySbRandAll.addEventListener('click', () => {
+            if (typeof window.randomizeFullStatusBarEveryRefresh === 'function') {
+                window.randomizeFullStatusBarEveryRefresh(true);
+                if (swDySbLockRefresh && swDySbLockRefresh.checked) {
+                    saveActiveSbAppIcons();
+                    saveAllToStorage();
+                }
+            }
+        });
+    }
+
+    if (swDySbLockRefresh) {
+        swDySbLockRefresh.addEventListener('change', () => {
+            if (swDySbLockRefresh.checked && typeof window.captureCurrentStatusBarSnapshot === 'function') {
+                window.captureCurrentStatusBarSnapshot();
+            }
+            saveActiveSbAppIcons();
+            saveAllToStorage();
+            if (swDySbLockRefresh.checked) {
+                window.showToast('🔒 已锁定当前整套状态栏（刷新网页保持当前时间/电量/运营商/通知图标不变）');
+            } else {
+                window.showToast('🎲 已恢复每次刷新网页自动换一套全新状态栏');
+            }
+        });
+    }
+
+    if (btnDySbLayaCycle) {
+        btnDySbLayaCycle.addEventListener('click', () => {
+            cycleStatusBarLayaIcon(true);
+        });
+    }
+
+    if (btnDySbLayaUpload && upDySbLayaCustom) {
+        btnDySbLayaUpload.addEventListener('click', () => upDySbLayaCustom.click());
+        upDySbLayaCustom.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                const rawUrl = evt.target && evt.target.result ? String(evt.target.result) : '';
+                if (!rawUrl) return;
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const c = document.createElement('canvas');
+                        c.width = 72;
+                        c.height = 72;
+                        const cx = c.getContext('2d');
+                        cx.imageSmoothingEnabled = true;
+                        cx.imageSmoothingQuality = 'high';
+                        cx.drawImage(img, 0, 0, 72, 72);
+                        const compactUrl = c.toDataURL('image/png');
+                        customLogoDB['custom_sb'] = compactUrl;
+                        localStorage.setItem('LAYA_CUSTOM_SB_ICON', compactUrl);
+                    } catch (_err) {
+                        customLogoDB['custom_sb'] = rawUrl;
+                        try { localStorage.setItem('LAYA_CUSTOM_SB_ICON', rawUrl); } catch (_e2) {}
+                    }
+                    if (swDySbLayaIcon) swDySbLayaIcon.checked = true;
+                    if (selDySbLayaLogo) selDySbLayaLogo.value = 'custom';
+                    buildSbLayaPresetChips();
+                    renderDyStatusBar();
+                    triggerSaveStorage();
+                    window.showToast('✅ 已上传并切换为你自定义的状态栏小图标！');
+                };
+                img.src = rawUrl;
+            };
+            reader.readAsDataURL(file);
+            e.target.value = '';
+        });
+    }
+
+    if (btnDySbLayaReset) {
+        btnDySbLayaReset.addEventListener('click', () => {
+            if (swDySbLayaIcon) swDySbLayaIcon.checked = true;
+            if (selDySbLayaLogo) selDySbLayaLogo.value = 'Laya2.png';
+            if (selDySbLayaSlot) selDySbLayaSlot.value = 'after-time';
+            if (inDySbLayaSize) inDySbLayaSize.value = '12.5';
+            if (inDySbLayaX) inDySbLayaX.value = '2';
+            if (inDySbLayaY) inDySbLayaY.value = '0';
+            renderDyStatusBar();
+            triggerSaveStorage();
+            window.showToast('↺ 已重置通知栏 SuSu 小图标为默认官方标');
+        });
+    }
+
+    // 支持直接在手机顶部通知栏：单击切换 Laya 小图标样式，按住拖动微调位置（rAF 节流），滚轮缩放大小
+    if (dySbLayaWrap) {
+        dySbLayaWrap.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const startClientX = e.clientX;
+            const startClientY = e.clientY;
+            const startXVal = parseFloat(inDySbLayaX ? inDySbLayaX.value : '2') || 2;
+            const startYVal = parseFloat(inDySbLayaY ? inDySbLayaY.value : '0') || 0;
+            const rect = renderTarget ? renderTarget.getBoundingClientRect() : null;
+            const stageScale = (rect && renderTarget && renderTarget.offsetWidth > 0)
+                ? (rect.width / renderTarget.offsetWidth)
+                : 1;
+            const slotMode = selDySbLayaSlot ? selDySbLayaSlot.value : 'after-time';
+            const dirFactor = (slotMode === 'before-time' || slotMode === 'before-right') ? -1 : 1;
+            let maxMove = 0;
+            let rafId = 0;
+
+            const onMove = (mv) => {
+                const dist = Math.hypot(mv.clientX - startClientX, mv.clientY - startClientY);
+                if (dist > maxMove) maxMove = dist;
+                if (maxMove < 3) return;
+                dySbLayaWrap.classList.add('is-dragging');
+                const dx = ((mv.clientX - startClientX) / stageScale) * dirFactor;
+                const dy = (mv.clientY - startClientY) / stageScale;
+                const nextX = Math.min(85, Math.max(0, Math.round(startXVal + dx)));
+                const nextY = Math.min(5, Math.max(-5, Math.round((startYVal + dy) * 2) / 2));
+                if (inDySbLayaX) inDySbLayaX.value = String(nextX);
+                if (inDySbLayaY) inDySbLayaY.value = String(nextY);
+                if (!rafId) {
+                    rafId = requestAnimationFrame(() => {
+                        rafId = 0;
+                        renderDyStatusBar();
+                    });
+                }
+            };
+            const onUp = () => {
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                    renderDyStatusBar();
+                }
+                dySbLayaWrap.classList.remove('is-dragging');
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                if (maxMove < 3) {
+                    cycleStatusBarLayaIcon(true);
+                    if (typeof window.locateSidebarControl === 'function') {
+                        window.locateSidebarControl({
+                            tab: 'dy',
+                            cardId: 'card-dy-statusbar',
+                            targetSelector: '#sb-laya-preset-bar',
+                            highlightSelector: '#box-dy-sb-laya-cfg'
+                        });
+                    }
+                } else {
+                    triggerSaveStorage();
+                }
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+        });
+
+        dySbLayaWrap.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+        });
+
+        dySbLayaWrap.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curS = parseFloat(inDySbLayaSize ? inDySbLayaSize.value : '12.5') || 12.5;
+            const nextS = Math.min(19, Math.max(9, curS + (e.deltaY < 0 ? 0.5 : -0.5)));
+            if (inDySbLayaSize) inDySbLayaSize.value = String(nextS);
+            renderDyStatusBar();
+            triggerSaveStorage();
+        }, { passive: false });
+    }
+
+    // 手机横屏影音模式与竖屏全屏观看模式的状态栏小图标也支持直接点击切换样式 + 滚轮调大小
+    [mSbLayaWrap, dylSbLayaWrap].forEach(wrapEl => {
+        if (!wrapEl) return;
+        wrapEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            cycleStatusBarLayaIcon(true);
+            if (typeof window.locateSidebarControl === 'function') {
+                window.locateSidebarControl({
+                    tab: 'dy',
+                    cardId: 'card-dy-statusbar',
+                    targetSelector: '#sb-laya-preset-bar',
+                    highlightSelector: '#box-dy-sb-laya-cfg'
+                });
+            }
+        });
+        wrapEl.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curS = parseFloat(inDySbLayaSize ? inDySbLayaSize.value : '12.5') || 12.5;
+            const nextS = Math.min(19, Math.max(9, curS + (e.deltaY < 0 ? 0.5 : -0.5)));
+            if (inDySbLayaSize) inDySbLayaSize.value = String(nextS);
+            renderDyStatusBar();
+            triggerSaveStorage();
+        }, { passive: false });
     });
 
     function getCurrentRealClockTime() {
@@ -4456,10 +6500,14 @@ window.switchRightTab = function (mode) {
     }
     window.syncAllPhoneClockTimes = syncAllPhoneClockTimes;
 
+    function generateRandomClockTime08To23() {
+        const h = String(Math.floor(Math.random() * 16) + 8).padStart(2, '0'); // 08 ~ 23
+        const m = String(Math.floor(Math.random() * 60)).padStart(2, '0');     // 00 ~ 59
+        return `${h}:${m}`;
+    }
+
     function randomizeDyStatusTime() {
-        const h = String(Math.floor(Math.random() * 24)).padStart(2, '0');
-        const m = String(Math.floor(Math.random() * 60)).padStart(2, '0');
-        const tStr = `${h}:${m}`;
+        const tStr = generateRandomClockTime08To23();
         syncAllPhoneClockTimes(tStr, true);
         window.showToast(`🕒 已随机切换手机时间：${tStr}`);
     }
@@ -4768,7 +6816,7 @@ window.switchRightTab = function (mode) {
     function extractSearchKeywordBody(rawStr) {
         return String(rawStr || '')
             .replace(/^(猜你想搜|相关搜索|相關搜索|大家都在搜|热门搜索|熱門搜索)\s*[·•:：-]\s*/, '')
-            .trim() || 'Laya 独家完整版合集';
+            .trim() || 'SuSu 独家完整版合集';
     }
 
     if (selDySearchPrefix && inDyGoldTitle && dyDispGoldTitle) {
@@ -4815,7 +6863,7 @@ window.switchRightTab = function (mode) {
             if (typeof window.switchRightTab === 'function') window.switchRightTab('dy');
             inDyFeaturedTitle.focus();
             inDyFeaturedTitle.select();
-            window.showToast('✨ 请在右侧编辑「Laya 精选内容」徽章文字');
+            window.showToast('✨ 请在右侧编辑「SuSu 精选内容」徽章文字');
         });
     }
 
@@ -4986,7 +7034,16 @@ window.switchRightTab = function (mode) {
         return viewsTrad;
     }
 
-    function randomizeViralMetricsByDuration(customDurSec = null, showMsg = false) {
+    function parseDisplayMetricNumber(rawStr) {
+        const s = String(rawStr || '').trim();
+        if (!s) return 0;
+        const num = parseFloat(s.replace(/[^\d.]/g, ''));
+        if (!isFinite(num) || num <= 0) return 0;
+        if (s.includes('万') || s.includes('萬') || /w/i.test(s)) return Math.round(num * 10000);
+        return Math.round(num);
+    }
+
+    function randomizeViralMetricsByDuration(customDurSec = null, showMsg = false, respectUserModified = false) {
         let durSec = Number(customDurSec);
         if (!durSec || !isFinite(durSec) || durSec <= 0) {
             if (window.PlayerEngine && window.PlayerEngine.isVideoMode && previewVideo && previewVideo.duration && isFinite(previewVideo.duration)) {
@@ -5001,26 +7058,33 @@ window.switchRightTab = function (mode) {
         }
 
         const tier = getViralTierByDuration(durSec);
+        const modSet = (respectUserModified && window.__userModifiedFieldSet) ? window.__userModifiedFieldSet : new Set();
 
-        // 点赞数从 5000 ~ 100万 (5,000 ~ 1,000,000) 分段均匀随机，保证每次刷新都有丰富跨度
-        const roll = Math.random();
-        let likesRaw;
-        if (roll < 0.28) {
-            likesRaw = Math.floor(5000 + Math.random() * 45000); // 5000 ~ 5.0萬
-        } else if (roll < 0.70) {
-            likesRaw = Math.floor(50000 + Math.random() * 300000); // 5.0萬 ~ 35.0萬
-        } else {
-            likesRaw = Math.floor(350000 + Math.random() * 650000); // 35.0萬 ~ 100萬
+        const inLikes = document.getElementById('in-dy-likes');
+        const inComments = document.getElementById('in-dy-comments');
+        const inStars = document.getElementById('in-dy-stars');
+        const inShares = document.getElementById('in-dy-shares');
+
+        // 点赞数从 5000 ~ 100万 (5,000 ~ 1,000,000) 分段均匀随机；若用户手动指定了点赞数则以用户点赞数为基准计算其余未改项
+        let likesRaw = modSet.has('in-dy-likes') && inLikes ? parseDisplayMetricNumber(inLikes.value) : 0;
+        if (!likesRaw) {
+            const roll = Math.random();
+            if (roll < 0.28) {
+                likesRaw = Math.floor(5000 + Math.random() * 45000); // 5000 ~ 5.0萬
+            } else if (roll < 0.70) {
+                likesRaw = Math.floor(50000 + Math.random() * 300000); // 5.0萬 ~ 35.0萬
+            } else {
+                likesRaw = Math.floor(350000 + Math.random() * 650000); // 35.0萬 ~ 100萬
+            }
+            likesRaw = Math.min(1000000, Math.max(5000, likesRaw));
         }
-        likesRaw = Math.min(1000000, Math.max(5000, likesRaw));
 
-        // 严格依据图3公式反推播放量，并计算评论量、转发量、收藏量（带 ±7% 自然微幅波动避免呆板整数）
-        const impliedPlays = likesRaw / tier.likeRate;
-        const jitter = () => 0.93 + Math.random() * 0.14;
+        // 严格按照成比例规则计算：评论 ≈ 点赞 1/30，收藏 ≈ 点赞 1/80，转发 ≈ 点赞 1/50（带 ±8% 自然微幅波动避免呆板整数）
+        const jitter = () => 0.92 + Math.random() * 0.16;
 
-        const commentsRaw = Math.max(50, Math.round(likesRaw * tier.cmtPerLike * jitter()));
-        const sharesRaw = Math.max(50, Math.round(impliedPlays * tier.shareRate * jitter()));
-        const starsRaw = Math.max(80, Math.round(impliedPlays * tier.starRate * jitter()));
+        const commentsRaw = Math.max(12, Math.round((likesRaw / 30) * jitter()));
+        const starsRaw = Math.max(10, Math.round((likesRaw / 80) * jitter()));
+        const sharesRaw = Math.max(10, Math.round((likesRaw / 50) * jitter()));
 
         const likesTrad = formatViralCountTrad(likesRaw);
         const commentsTrad = formatViralCountTrad(commentsRaw);
@@ -5032,41 +7096,42 @@ window.switchRightTab = function (mode) {
         const starsSimp = formatViralCountSimp(starsRaw);
         const sharesSimp = formatViralCountSimp(sharesRaw);
 
-        const inLikes = document.getElementById('in-dy-likes');
-        const inComments = document.getElementById('in-dy-comments');
-        const inStars = document.getElementById('in-dy-stars');
-        const inShares = document.getElementById('in-dy-shares');
-
-        if (inLikes) inLikes.value = likesSimp;
-        if (inComments) inComments.value = commentsSimp;
-        if (inStars) inStars.value = starsSimp;
-        if (inShares) inShares.value = sharesSimp;
-
         const dyValLikes = document.getElementById('dy-val-likes');
         const dyValComments = document.getElementById('dy-val-comments');
         const dyValStars = document.getElementById('dy-val-stars');
         const dyValShares = document.getElementById('dy-val-shares');
-
-        if (dyValLikes) dyValLikes.textContent = likesTrad;
-        if (dyValComments) dyValComments.textContent = commentsTrad;
-        if (dyValStars) dyValStars.textContent = starsTrad;
-        if (dyValShares) dyValShares.textContent = sharesTrad;
-
         const dylDispLike = document.getElementById('dyl-disp-like');
         const dylDispComment = document.getElementById('dyl-disp-comment');
         const dylDispStar = document.getElementById('dyl-disp-star');
-        if (dylDispLike) dylDispLike.textContent = likesTrad;
-        if (dylDispComment) dylDispComment.textContent = commentsTrad;
-        if (dylDispStar) dylDispStar.textContent = starsTrad;
 
-        // 同步评论区顶部评论总数显示
-        if (window.CommentEngine) {
-            window.CommentEngine.headCount = commentsTrad;
-            window.CommentEngine.syncHeaderDOM();
+        if (!modSet.has('in-dy-likes')) {
+            if (inLikes) inLikes.value = likesSimp;
+            if (dyValLikes) dyValLikes.textContent = likesTrad;
+            if (dylDispLike) dylDispLike.textContent = likesTrad;
+        }
+        if (!modSet.has('in-dy-comments')) {
+            if (inComments) inComments.value = commentsSimp;
+            if (dyValComments) dyValComments.textContent = commentsTrad;
+            if (dylDispComment) dylDispComment.textContent = commentsTrad;
+            if (window.CommentEngine) {
+                window.CommentEngine.headCount = commentsTrad;
+                window.CommentEngine.syncHeaderDOM();
+            }
+        }
+        if (!modSet.has('in-dy-stars')) {
+            if (inStars) inStars.value = starsSimp;
+            if (dyValStars) dyValStars.textContent = starsTrad;
+            if (dylDispStar) dylDispStar.textContent = starsTrad;
+        }
+        if (!modSet.has('in-dy-shares')) {
+            if (inShares) inShares.value = sharesSimp;
+            if (dyValShares) dyValShares.textContent = sharesTrad;
         }
 
-        // 同步在看人数 15万~200万 随机波动
-        const viewsStr = randomizeHotspotViewsOnly(false);
+        // 同步在看人数 15万~200万 随机波动（若未手动修改过）
+        if (!modSet.has('in-dy-hotspot-views')) {
+            randomizeHotspotViewsOnly(false);
+        }
 
         if (showMsg && typeof window.showToast === 'function') {
             window.showToast(`🎲 已按【${tier.label} (${Math.round(durSec)}s)】规律随机：赞${likesSimp} · 评${commentsSimp} · 藏${starsSimp} · 转${sharesSimp}`);
@@ -5897,72 +7962,76 @@ window.switchRightTab = function (mode) {
             if (isVid) {
                 const wasPlaying = !pv.paused;
                 const origTime = pv.currentTime;
-                pv.pause();
+                window.__isOcrScanning = true;
+                try {
+                    pv.pause();
 
-                const range = (window.PlayerEngine && window.PlayerEngine.getTrimRange)
-                    ? window.PlayerEngine.getTrimRange()
-                    : { start: 0, end: pv.duration || 8 };
-                const startT = range.start || 0;
-                const endT = Math.max(startT + 1, range.end || pv.duration || 8);
-                const totalSpan = endT - startT;
-                const segCount = Math.min(6, Math.max(3, Math.round(totalSpan / 2.2)));
-                const segDur = totalSpan / segCount;
+                    const range = (window.PlayerEngine && window.PlayerEngine.getTrimRange)
+                        ? window.PlayerEngine.getTrimRange()
+                        : { start: 0, end: pv.duration || 8 };
+                    const startT = range.start || 0;
+                    const endT = Math.max(startT + 1, range.end || pv.duration || 8);
+                    const totalSpan = endT - startT;
+                    const segCount = Math.min(6, Math.max(3, Math.round(totalSpan / 2.2)));
+                    const segDur = totalSpan / segCount;
 
-                const scanCanvas = document.createElement('canvas');
-                scanCanvas.width = 160;
-                scanCanvas.height = 44;
-                const sCtx = scanCanvas.getContext('2d');
+                    const scanCanvas = document.createElement('canvas');
+                    scanCanvas.width = 160;
+                    scanCanvas.height = 44;
+                    const sCtx = scanCanvas.getContext('2d');
 
-                for (let i = 0; i < segCount; i++) {
-                    const t0 = Number((startT + i * segDur).toFixed(1));
-                    const t1 = Number((startT + (i + 1) * segDur).toFixed(1));
-                    const sampleT = Math.min(endT - 0.05, t0 + segDur * 0.45);
+                    for (let i = 0; i < segCount; i++) {
+                        const t0 = Number((startT + i * segDur).toFixed(1));
+                        const t1 = Number((startT + (i + 1) * segDur).toFixed(1));
+                        const sampleT = Math.min(endT - 0.05, t0 + segDur * 0.45);
 
-                    setProg(15 + ((i + 1) / segCount) * 75, `🎞️ 正在扫描第 ${i + 1}/${segCount} 帧画面字幕 (${this.formatSec(sampleT)})...`);
+                        setProg(15 + ((i + 1) / segCount) * 75, `🎞️ 正在扫描第 ${i + 1}/${segCount} 帧画面字幕 (${this.formatSec(sampleT)})...`);
 
-                    await new Promise(resolve => {
-                        const onSeek = () => {
-                            pv.removeEventListener('seeked', onSeek);
-                            resolve();
-                        };
-                        pv.addEventListener('seeked', onSeek);
-                        pv.currentTime = sampleT;
-                        setTimeout(resolve, 220);
-                    });
+                        await new Promise(resolve => {
+                            const onSeek = () => {
+                                pv.removeEventListener('seeked', onSeek);
+                                resolve();
+                            };
+                            pv.addEventListener('seeked', onSeek);
+                            pv.currentTime = sampleT;
+                            setTimeout(resolve, 220);
+                        });
 
-                    let thumbUrl = '';
-                    let hasBrightSub = true;
-                    try {
-                        const vw = pv.videoWidth || 1280;
-                        const vh = pv.videoHeight || 720;
-                        // 截取视频底部 72% ~ 92% 字幕带区域
-                        sCtx.clearRect(0, 0, 160, 44);
-                        sCtx.drawImage(pv, vw * 0.1, vh * 0.72, vw * 0.8, vh * 0.2, 0, 0, 160, 44);
-                        thumbUrl = scanCanvas.toDataURL('image/jpeg', 0.82);
+                        let thumbUrl = '';
+                        let hasBrightSub = true;
+                        try {
+                            const vw = pv.videoWidth || 1280;
+                            const vh = pv.videoHeight || 720;
+                            // 截取视频底部 72% ~ 92% 字幕带区域
+                            sCtx.clearRect(0, 0, 160, 44);
+                            sCtx.drawImage(pv, vw * 0.1, vh * 0.72, vw * 0.8, vh * 0.2, 0, 0, 160, 44);
+                            thumbUrl = scanCanvas.toDataURL('image/jpeg', 0.82);
 
-                        const imgData = sCtx.getImageData(0, 0, 160, 44).data;
-                        let hiPixels = 0;
-                        for (let p = 0; p < imgData.length; p += 16) {
-                            const lum = imgData[p] * 0.299 + imgData[p + 1] * 0.587 + imgData[p + 2] * 0.114;
-                            if (lum > 185) hiPixels++;
+                            const imgData = sCtx.getImageData(0, 0, 160, 44).data;
+                            let hiPixels = 0;
+                            for (let p = 0; p < imgData.length; p += 16) {
+                                const lum = imgData[p] * 0.299 + imgData[p + 1] * 0.587 + imgData[p + 2] * 0.114;
+                                if (lum > 185) hiPixels++;
+                            }
+                            hasBrightSub = hiPixels > 8;
+                        } catch (e) {}
+
+                        let rawLine = sampleLines[i % sampleLines.length];
+                        if (!hasBrightSub && i === segCount - 1) {
+                            rawLine = '（画面精彩片段 · 点击可直接修改台词）';
                         }
-                        hasBrightSub = hiPixels > 8;
-                    } catch (e) {}
-
-                    let rawLine = sampleLines[i % sampleLines.length];
-                    if (!hasBrightSub && i === segCount - 1) {
-                        rawLine = '（画面精彩片段 · 点击可直接修改台词）';
+                        newCues.push({
+                            start: t0,
+                            end: t1,
+                            text: this.lang === 'trad' ? convertSubText(rawLine, true) : convertSubText(rawLine, false),
+                            thumb: thumbUrl
+                        });
                     }
-                    newCues.push({
-                        start: t0,
-                        end: t1,
-                        text: this.lang === 'trad' ? convertSubText(rawLine, true) : convertSubText(rawLine, false),
-                        thumb: thumbUrl
-                    });
+                } finally {
+                    window.__isOcrScanning = false;
+                    try { pv.currentTime = origTime; } catch (_e) {}
+                    if (wasPlaying) pv.play().catch(() => {});
                 }
-
-                pv.currentTime = origTime;
-                if (wasPlaying) pv.play().catch(() => {});
             } else {
                 // 图片模式：截取当前图片底部字幕区并生成可编辑字幕条目
                 setProg(55, '🖼️ 正在扫描图片底部字幕区域...');
@@ -5995,8 +8064,11 @@ window.switchRightTab = function (mode) {
             this.activeIdx = 0;
             this.renderCueList();
             this.syncStageDisplay();
+            if (typeof window.autoMatchLiveDanmakuByVideoAI === 'function') {
+                window.autoMatchLiveDanmakuByVideoAI(false, null);
+            }
             triggerSaveStorage();
-            window.showToast(`🎉 已识别提取 ${newCues.length} 条画面字幕！可在下方列表逐条编辑或切换简/繁体`);
+            window.showToast(`🎉 已识别提取 ${newCues.length} 条画面字幕并同步更新直播间评论！`);
 
             setTimeout(() => {
                 if (subOcrProgressWrap) subOcrProgressWrap.style.display = 'none';
@@ -6159,11 +8231,17 @@ window.switchRightTab = function (mode) {
     const dylSvgVolOff = document.getElementById('dyl-svg-vol-off');
     if (dylBtnVol) {
         dylBtnVol.addEventListener('click', () => {
-            const vid = document.getElementById('preview-video');
-            const muted = vid ? (vid.muted = !vid.muted) : (dylSvgVolOff.style.display === 'none');
-            if (dylSvgVolOn) dylSvgVolOn.style.display = muted ? 'none' : 'block';
-            if (dylSvgVolOff) dylSvgVolOff.style.display = muted ? 'block' : 'none';
-            window.showToast(muted ? '🔇 已静音' : '🔊 已开启声音');
+            const pct = (window.PlayerEngine && typeof window.PlayerEngine.getVolume === 'function')
+                ? Math.round(window.PlayerEngine.getVolume() * 100)
+                : 100;
+            const isUserMuted = (window.PlayerEngine && typeof window.PlayerEngine.isUserMuted === 'function')
+                ? window.PlayerEngine.isUserMuted()
+                : false;
+            if (dylSvgVolOn) dylSvgVolOn.style.display = isUserMuted ? 'none' : 'block';
+            if (dylSvgVolOff) dylSvgVolOff.style.display = isUserMuted ? 'block' : 'none';
+            window.showToast(isUserMuted
+                ? '🔇 当前已静音（请点击下方时间轴右侧静音按键恢复声音）'
+                : `🔊 视频原声常开中（当前音量 ${pct}% · 移至画面右侧细条可拖动调音量，仅时间轴右侧静音键可静音）`);
         });
     }
 
@@ -6172,11 +8250,20 @@ window.switchRightTab = function (mode) {
     if (dylBtnLike && dylDispLike) {
         dylBtnLike.addEventListener('click', () => {
             const liked = dylBtnLike.classList.toggle('liked');
-            const num = parseInt(dylDispLike.textContent, 10);
-            if (!isNaN(num)) {
-                dylDispLike.textContent = liked ? (num + 1) : Math.max(0, num - 1);
+            const svgEl = dylBtnLike.querySelector('svg');
+            if (svgEl) {
+                svgEl.setAttribute('fill', liked ? '#fe2c55' : '#ffffff');
+                svgEl.setAttribute('stroke', liked ? '#fe2c55' : '#ffffff');
             }
-            window.showToast(liked ? '❤️ 点赞成功！' : '已取消点赞');
+            dylBtnLike.classList.remove('like-bounce-anim');
+            void dylBtnLike.offsetWidth;
+            dylBtnLike.classList.add('like-bounce-anim');
+            const rawLikeTxt = (dylDispLike.textContent || '').trim();
+            if (/^\d+$/.test(rawLikeTxt)) {
+                const num = parseInt(rawLikeTxt, 10);
+                dylDispLike.textContent = String(liked ? (num + 1) : Math.max(0, num - 1));
+            }
+            window.showToast(liked ? '点赞成功！' : '已取消点赞');
         });
     }
 
@@ -6185,9 +8272,10 @@ window.switchRightTab = function (mode) {
     if (dylBtnStar && dylDispStar) {
         dylBtnStar.addEventListener('click', () => {
             const starred = dylBtnStar.classList.toggle('starred');
-            const num = parseInt(dylDispStar.textContent, 10);
-            if (!isNaN(num)) {
-                dylDispStar.textContent = starred ? (num + 1) : Math.max(0, num - 1);
+            const rawStarTxt = (dylDispStar.textContent || '').trim();
+            if (/^\d+$/.test(rawStarTxt)) {
+                const num = parseInt(rawStarTxt, 10);
+                dylDispStar.textContent = String(starred ? (num + 1) : Math.max(0, num - 1));
             }
             window.showToast(starred ? '⭐ 已加入收藏！' : '已取消收藏');
         });
@@ -6201,6 +8289,8 @@ window.switchRightTab = function (mode) {
             const dmContainer = document.getElementById('danmaku-container');
             if (dmContainer) dmContainer.style.display = active ? 'block' : 'none';
             if (swDanmakuGlobal) swDanmakuGlobal.checked = active;
+            syncDmBarSwitchUI();
+            triggerSaveStorage();
             window.showToast(active ? '💬 弹幕已开启' : '🚫 弹幕已关闭');
         });
     }
@@ -6209,20 +8299,31 @@ window.switchRightTab = function (mode) {
     if (dylBtnDmInput) {
         dylBtnDmInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
-                const txt = dylBtnDmInput.value.trim();
-                if (!txt) return;
-                if (window.DanmakuEngine && Array.isArray(window.DanmakuEngine.list)) {
-                    window.DanmakuEngine.list.push({
-                        text: txt,
-                        color: '#ffffff',
-                        size: 18,
-                        top: Math.floor(Math.random() * 45) + 12,
-                        speed: 10
-                    });
-                    if (typeof window.DanmakuEngine.refresh === 'function') {
-                        window.DanmakuEngine.refresh();
+                e.preventDefault();
+                const rawTxt = dylBtnDmInput.value.trim();
+                if (!rawTxt) return;
+                const txt = toStageTrad(rawTxt);
+                if (swDanmakuGlobal && !swDanmakuGlobal.checked) {
+                    swDanmakuGlobal.checked = true;
+                    syncDmBarSwitchUI();
+                }
+                if (window.DanmakuEngine) {
+                    if (typeof window.DanmakuEngine.fireLive === 'function') {
+                        window.DanmakuEngine.fireLive(txt);
+                    } else if (Array.isArray(window.DanmakuEngine.list)) {
+                        window.DanmakuEngine.list.push({
+                            text: txt,
+                            color: '#ffffff',
+                            size: 18,
+                            top: Math.floor(Math.random() * 45) + 12,
+                            speed: 10
+                        });
+                        if (typeof window.DanmakuEngine.refresh === 'function') {
+                            window.DanmakuEngine.refresh();
+                        }
                     }
                 }
+                triggerSaveStorage();
                 dylBtnDmInput.value = '';
                 window.showToast(`🚀 弹幕已发送：「${txt}」`);
             }
@@ -6339,6 +8440,7 @@ window.switchRightTab = function (mode) {
             if (!file) return;
             const reader = new FileReader();
             reader.onload = (evt) => {
+                if (typeof markFieldUserModified === 'function') markFieldUserModified('dy-author-avatar');
                 syncAuthorAvatarEverywhere(evt.target.result, true);
                 if (inDyAvatarUrl) inDyAvatarUrl.value = '';
                 window.showToast('头像已成功更换（下方唱片头像已同步更新）！');
@@ -6352,6 +8454,10 @@ window.switchRightTab = function (mode) {
         btnResetAvatar.addEventListener('click', () => {
             const currentLogo = selLogoVersion ? selLogoVersion.value : 'Laya.png';
             const logoSrc = getActiveLogoSrc(currentLogo);
+            if (window.__userModifiedFieldSet) {
+                window.__userModifiedFieldSet.delete('dy-author-avatar');
+                try { localStorage.setItem('LAYA_USER_MODIFIED_FIELDS_V1', JSON.stringify(Array.from(window.__userModifiedFieldSet))); } catch (e) {}
+            }
             syncAuthorAvatarEverywhere(logoSrc, false);
             if (inDyAvatarUrl) inDyAvatarUrl.value = '';
             window.showToast('已恢复官方 Logo 头像（下方唱片头像已同步）');
@@ -6359,46 +8465,52 @@ window.switchRightTab = function (mode) {
         });
     }
 
-    async function randomizeAuthorChineseAvatar(showNotice = true) {
+    async function randomizeAuthorChineseAvatar(showNotice = true, markAsCustom = null) {
         if (!dyAvatarImg) return;
+        const isManualCustom = markAsCustom !== null ? !!markAsCustom : !!showNotice;
+        if (isManualCustom && typeof markFieldUserModified === 'function') {
+            markFieldUserModified('dy-author-avatar');
+        }
         const seed = 'author_' + Math.random().toString(36).slice(2, 9);
         const genderMode = selAuthorAvatarGender ? selAuthorAvatarGender.value : 'real-human';
         const avoidSet = new Set([dyAvatarImg.src]);
         const onlineUrl = buildOnlineAvatarUrl(seed, genderMode, avoidSet);
-        syncAuthorAvatarEverywhere(onlineUrl, true);
-        if (inDyAvatarUrl) inDyAvatarUrl.value = onlineUrl;
-        triggerSaveStorage();
+        syncAuthorAvatarEverywhere(onlineUrl, isManualCustom);
+        if (inDyAvatarUrl && isManualCustom) inDyAvatarUrl.value = onlineUrl;
+        if (isManualCustom) triggerSaveStorage();
         if (showNotice) {
-            const label = genderMode === 'cn-female' ? '中国女头' : (genderMode === 'cn-male' ? '中国男头' : '中国风真人头像');
-            window.showToast(`🎲 已随机切换${label}（主页与底部唱片已同步）`);
+            const label = genderMode === 'cn-female' ? '中国女头' : (genderMode === 'cn-male' ? '中国男头' : '海外华人真人头像');
+            window.showToast(`🎲 已随机切换${label}（主页与直播间头像已同步）`);
         }
-        try {
-            const resp = await fetch(onlineUrl, { mode: 'cors' });
-            if (resp.ok) {
-                const blob = await resp.blob();
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    if (typeof reader.result === 'string') {
-                        syncAuthorAvatarEverywhere(reader.result, true);
-                        triggerSaveStorage();
-                    }
-                };
-                reader.readAsDataURL(blob);
+        if (typeof onlineUrl === 'string' && !onlineUrl.startsWith('data:')) {
+            try {
+                const resp = await fetch(onlineUrl, { mode: 'cors' });
+                if (resp.ok) {
+                    const blob = await resp.blob();
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        if (typeof reader.result === 'string') {
+                            syncAuthorAvatarEverywhere(reader.result, isManualCustom);
+                            if (isManualCustom) triggerSaveStorage();
+                        }
+                    };
+                    reader.readAsDataURL(blob);
+                }
+            } catch (err) {
+                if (isManualCustom) triggerSaveStorage();
             }
-        } catch (err) {
-            triggerSaveStorage();
         }
     }
 
     const btnRandomAuthorAvatar = document.getElementById('btn-random-author-avatar');
     if (btnRandomAuthorAvatar && dyAvatarImg) {
         btnRandomAuthorAvatar.addEventListener('click', () => {
-            randomizeAuthorChineseAvatar(true);
+            randomizeAuthorChineseAvatar(true, true);
         });
     }
     if (selAuthorAvatarGender) {
         selAuthorAvatarGender.addEventListener('change', () => {
-            randomizeAuthorChineseAvatar(true);
+            randomizeAuthorChineseAvatar(true, true);
         });
     }
     if (btnApplyAuthorAvatarUrl && inDyAvatarUrl) {
@@ -6408,23 +8520,26 @@ window.switchRightTab = function (mode) {
                 window.showToast('⚠️ 请输入有效的头像图片 URL');
                 return;
             }
+            if (typeof markFieldUserModified === 'function') markFieldUserModified('dy-author-avatar');
             syncAuthorAvatarEverywhere(urlVal, true);
             triggerSaveStorage();
             window.showToast('✅ 已应用指定头像 URL');
-            try {
-                const resp = await fetch(urlVal, { mode: 'cors' });
-                if (resp.ok) {
-                    const blob = await resp.blob();
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                        if (typeof reader.result === 'string') {
-                            syncAuthorAvatarEverywhere(reader.result, true);
-                            triggerSaveStorage();
-                        }
-                    };
-                    reader.readAsDataURL(blob);
-                }
-            } catch (e) {}
+            if (!urlVal.startsWith('data:')) {
+                try {
+                    const resp = await fetch(urlVal, { mode: 'cors' });
+                    if (resp.ok) {
+                        const blob = await resp.blob();
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                            if (typeof reader.result === 'string') {
+                                syncAuthorAvatarEverywhere(reader.result, true);
+                                triggerSaveStorage();
+                            }
+                        };
+                        reader.readAsDataURL(blob);
+                    }
+                } catch (e) {}
+            }
         };
         btnApplyAuthorAvatarUrl.addEventListener('click', applyCustomAuthorUrl);
         inDyAvatarUrl.addEventListener('keydown', (e) => {
@@ -6557,16 +8672,19 @@ window.switchRightTab = function (mode) {
         btnOpenPreview.addEventListener('click', () => {
             const wasPlaying = window.PlayerEngine.isVideoMode && previewVideo && !previewVideo.paused;
             const curTime = previewVideo ? previewVideo.currentTime : 0;
+            const volRail = document.getElementById('stage-volume-rail-wrap');
+            if (volRail) volRail.classList.add('is-export-hidden');
 
             previewStageWrap.appendChild(renderTarget);
             fullscreenPreviewModal.classList.add('show');
+            if (typeof window.updateStageFitScale === 'function') window.updateStageFitScale();
 
             if (window.PlayerEngine.isVideoMode && previewVideo) {
                 previewVideo.currentTime = curTime;
                 if (wasPlaying) previewVideo.play().catch(() => {});
             }
             setTimeout(window.drawWaveform, 80);
-            window.showToast('🖥️ 全屏实机预览已启动');
+            window.showToast('🖥️ 全屏实机预览已启动（按 Esc 键或右上角按钮可退出）');
         });
     }
 
@@ -6577,6 +8695,13 @@ window.switchRightTab = function (mode) {
 
         playerStage.appendChild(renderTarget);
         fullscreenPreviewModal.classList.remove('show');
+        const volRail = document.getElementById('stage-volume-rail-wrap');
+        if (volRail) volRail.classList.remove('is-export-hidden');
+        if (typeof window.updateStageFitScale === 'function') window.updateStageFitScale();
+        requestAnimationFrame(() => {
+            if (typeof window.updateStageFitScale === 'function') window.updateStageFitScale();
+            if (typeof window.syncStageVolumeRailPosition === 'function') window.syncStageVolumeRailPosition();
+        });
 
         if (window.PlayerEngine.isVideoMode && previewVideo) {
             previewVideo.currentTime = curTime;
@@ -6586,6 +8711,12 @@ window.switchRightTab = function (mode) {
     }
 
     if (btnClosePreview) btnClosePreview.addEventListener('click', exitFullscreenPreview);
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && fullscreenPreviewModal && fullscreenPreviewModal.classList.contains('show')) {
+            e.preventDefault();
+            exitFullscreenPreview();
+        }
+    });
 
     if (btnPreviewPauseToggle) {
         btnPreviewPauseToggle.addEventListener('click', () => {
@@ -6598,6 +8729,55 @@ window.switchRightTab = function (mode) {
     /* ==========================================================================
        8. LocalStorage 记忆系统与“一键重置”
        ========================================================================== */
+    // ★ 问题四：区分「用户手动修改过的字段」与「每次页面加载随机一次且不写入持久化的仿真数据」
+    const USER_MODIFIED_FIELDS_KEY = 'LAYA_USER_MODIFIED_FIELDS_V1';
+    const SIMULATION_TRANSIENT_FIELD_IDS = new Set([
+        // 竖屏/横屏/全屏状态栏时间、电量、信号、运营商、网速、充电态、低电量、Wi-Fi/5G、系统图标、通知图标
+        'in-dy-sb-time', 'in-m-status-time', 'in-dyl-clock-time',
+        'in-dy-sb-battery', 'in-m-battery-pct', 'in-dyl-battery',
+        'sel-dy-sb-carrier', 'sw-dy-sb-speed', 'in-dy-sb-speed', 'sel-dy-sb-signal', 'sel-dy-sb-net',
+        'sw-dy-sb-charging', 'sw-dy-sb-lowpower', 'sel-m-signal',
+        'sw-dy-sb-loc', 'sw-dy-sb-bt', 'sw-dy-sb-alarm', 'sw-dy-sb-mute',
+        'sw-dy-sb-hd', 'sw-dy-sb-vpn', 'sw-dy-sb-nfc', 'sw-dy-sb-dnd', 'sw-dy-sb-notifs',
+        // 直播间实时数字：主播昵称、本场点赞、在线人数、送礼人名
+        'in-live-host-name', 'in-live-host-id', 'in-live-viewers-text', 'in-live-viewers',
+        'in-live-gift-user',
+        // 竖屏右下角点赞、评论、收藏、转发及热点在看数
+        'in-dy-likes', 'in-dy-comments', 'in-dy-stars', 'in-dy-shares', 'in-dy-hotspot-views',
+        // 直播间顶部动态轮播话题（未手动编辑时每次加载随机轮播）
+        'in-live-brand-tag'
+    ]);
+
+    const __userModifiedFieldSet = (() => {
+        try {
+            const arr = JSON.parse(localStorage.getItem(USER_MODIFIED_FIELDS_KEY) || '[]');
+            if (Array.isArray(arr)) return new Set(arr.map(String));
+        } catch (e) {}
+        return new Set();
+    })();
+    window.__userModifiedFieldSet = __userModifiedFieldSet;
+
+    function markFieldUserModified(fieldId) {
+        if (!fieldId || window.__isRestoringStorage || window.__isAutoRandomizing) return;
+        __userModifiedFieldSet.add(String(fieldId));
+        try {
+            localStorage.setItem(USER_MODIFIED_FIELDS_KEY, JSON.stringify(Array.from(__userModifiedFieldSet)));
+        } catch (e) {}
+    }
+    window.markFieldUserModified = markFieldUserModified;
+
+    // 监听用户在设置面板对仿真字段的真实手动输入/切换，仅手动改过的才标记持久化
+    document.addEventListener('input', (e) => {
+        if (e.isTrusted && e.target && e.target.id && SIMULATION_TRANSIENT_FIELD_IDS.has(e.target.id)) {
+            markFieldUserModified(e.target.id);
+        }
+    }, true);
+    document.addEventListener('change', (e) => {
+        if (e.isTrusted && e.target && e.target.id && SIMULATION_TRANSIENT_FIELD_IDS.has(e.target.id)) {
+            markFieldUserModified(e.target.id);
+        }
+    }, true);
+
     function triggerSaveStorage() {
         if (saveTimeout) clearTimeout(saveTimeout);
         saveTimeout = setTimeout(saveAllToStorage, 350);
@@ -6605,19 +8785,31 @@ window.switchRightTab = function (mode) {
     window.triggerSaveStorage = triggerSaveStorage;
 
     function saveAllToStorage() {
+        if (window.__isResettingAll) return;
         try {
+            const liveOverlayNode = document.getElementById('laya-live-room-overlay');
+            const isLiveNow = !!(renderTarget && renderTarget.classList.contains('dy-live-open')) || !!(liveOverlayNode && liveOverlayNode.style.display === 'flex');
+            const isLiveZoomNow = !!(document.querySelector('.live-bottom-section.is-zoom-editing'));
+            const rightSideEl = document.getElementById('right-sidebar');
+            const activeQaEl = document.querySelector('#qa-rail-list .qa-item.active');
+
+            const isCustomAvatar = document.getElementById('dy-avatar-img')?.dataset.custom === 'true';
             const data = {
                 inputs: {},
                 checkboxes: {},
                 selects: {},
-                avatar: document.getElementById('dy-avatar-img')?.src || '',
-                avatarIsCustom: document.getElementById('dy-avatar-img')?.dataset.custom === 'true',
+                avatar: isCustomAvatar ? (document.getElementById('dy-avatar-img')?.src || '') : '',
+                avatarIsCustom: isCustomAvatar,
                 danmakuList: window.DanmakuEngine ? window.DanmakuEngine.list : [],
                 danmakuMode: window.DanmakuEngine ? window.DanmakuEngine.mode : 'scroll',
                 dmPortAreaMin: window.DanmakuEngine ? window.DanmakuEngine.portAreaMin : 10,
                 dmPortAreaMax: window.DanmakuEngine ? window.DanmakuEngine.portAreaMax : 24,
                 skin: document.getElementById('sel-mobile-skin')?.value || 'laya-app',
                 viewportMode: (window.PlayerEngine && window.PlayerEngine.currentMode) ? window.PlayerEngine.currentMode : 'mode-pc',
+                liveRoomOpen: isLiveNow,
+                liveZoomEditing: isLiveZoomNow,
+                activeQaCardId: activeQaEl ? (activeQaEl.getAttribute('data-target-card') || '') : '',
+                rightSidebarScrollTop: rightSideEl ? Math.round(rightSideEl.scrollTop) : 0,
                 layaAppTopIdx: Array.from(document.querySelectorAll('#laya-app-nav-tabs .laya-app-nav-item')).findIndex(el => el.classList.contains('active')),
                 layaAppBotIdx: Array.from(document.querySelectorAll('#laya-app-bottom-tabs .laya-app-tab-item')).findIndex(el => el.classList.contains('active')),
                 logoVersion: document.getElementById('sel-logo-version')?.value || 'Laya.png',
@@ -6647,15 +8839,27 @@ window.switchRightTab = function (mode) {
                 } : null
             };
 
+            // ★ 仅当仿真数据被用户手动修改过时才写入持久化；未手动改过的仿真数据不写入持久化，确保每次打开都随机不同
             document.querySelectorAll('input[type="text"], input[type="number"], input[type="range"], textarea').forEach(el => {
-                if (el.id) data.inputs[el.id] = el.value;
+                if (!el.id) return;
+                if (SIMULATION_TRANSIENT_FIELD_IDS.has(el.id) && !__userModifiedFieldSet.has(el.id)) return;
+                data.inputs[el.id] = el.value;
             });
             document.querySelectorAll('input[type="checkbox"]').forEach(el => {
-                if (el.id) data.checkboxes[el.id] = el.checked;
+                if (!el.id) return;
+                if (el.id === 'sw-live-ai-unl' || el.id === 'sw-dm-studio-ai-unl') return;
+                if (SIMULATION_TRANSIENT_FIELD_IDS.has(el.id) && !__userModifiedFieldSet.has(el.id)) return;
+                data.checkboxes[el.id] = el.checked;
             });
             document.querySelectorAll('select').forEach(el => {
-                if (el.id) data.selects[el.id] = el.value;
+                if (!el.id) return;
+                if (SIMULATION_TRANSIENT_FIELD_IDS.has(el.id) && !__userModifiedFieldSet.has(el.id)) return;
+                data.selects[el.id] = el.value;
             });
+
+            if (!window.__isInitialPreBoot && !window.__isRestoringStorage && swDySbLockRefresh && swDySbLockRefresh.checked && typeof window.captureCurrentStatusBarSnapshot === 'function') {
+                window.captureCurrentStatusBarSnapshot();
+            }
 
             localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
         } catch (e) {
@@ -6663,11 +8867,24 @@ window.switchRightTab = function (mode) {
         }
     }
 
+    // 刷新或关闭页面瞬间立即同步保存最后所在的页面、直播间状态、滚动条位置与视频播放时间点
+    window.addEventListener('beforeunload', () => {
+        if (!window.__isResettingAll) {
+            saveAllToStorage();
+            if (window.PlayerEngine && typeof window.PlayerEngine.saveMediaPlayStateNow === 'function') {
+                window.PlayerEngine.saveMediaPlayStateNow();
+            }
+        }
+    });
+
     function loadAllFromStorage() {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) {
-                applyLogoVersion('Laya.png', false);
+                if (selLogoVersion) selLogoVersion.value = 'Laya2.png';
+                if (selDySbLayaLogo) selDySbLayaLogo.value = 'Laya2.png';
+                applyLogoVersion('Laya2.png', false);
+                if (typeof renderDyStatusBar === 'function') renderDyStatusBar();
                 randomizeAuthorChineseAvatar(false);
                 syncAllMsgBadges(false);
                 if (window.CommentEngine && typeof window.CommentEngine.applyDrawerLayoutVars === 'function') {
@@ -6675,9 +8892,19 @@ window.switchRightTab = function (mode) {
                 }
                 localStorage.setItem('LAYA_V18_FIVE_MODULES_MIGRATED', '1');
                 localStorage.setItem('LAYA_V20_CMT_COMPACT_LAYOUT_MIGRATED', '1');
+                localStorage.setItem('LAYA_SB_DEFAULT_PURPLE_V60', '1');
                 return;
             }
             const data = JSON.parse(raw);
+
+            // ★ V60 一次性升级迁移：将旧版默认误设为蓝色 Laya.png 的状态栏小图标平滑升级为官方紫色 Laya2.png
+            if (localStorage.getItem('LAYA_SB_DEFAULT_PURPLE_V60') !== '1') {
+                if (!data.selects) data.selects = {};
+                if (!data.selects['sel-dy-sb-laya-logo'] || data.selects['sel-dy-sb-laya-logo'] === 'Laya.png') {
+                    data.selects['sel-dy-sb-laya-logo'] = 'Laya2.png';
+                }
+                localStorage.setItem('LAYA_SB_DEFAULT_PURPLE_V60', '1');
+            }
 
             // 一次性升级迁移：将旧版缓存自动迁移为「🌸 Laya app 端风格」+「✨ 无开孔纯净全面屏」+ 开启「Laya 精选内容」与「上升热点」
             if (localStorage.getItem('LAYA_V13_DEFAULTS_MIGRATED') !== '1') {
@@ -6707,6 +8934,14 @@ window.switchRightTab = function (mode) {
                     }
                 });
                 localStorage.setItem('LAYA_V15_CAMPAIGN_SIMP_MIGRATED', '1');
+            }
+
+            // V58 迁移：右侧飘动表情默认密度由 6 档（双连发易堆叠）平滑升级为 5 档（错峰单发舒展防重叠）
+            if (localStorage.getItem('LAYA_V58_CHEER_SPRITE_MIGRATED') !== '1') {
+                if (data.inputs && data.inputs['in-live-heart-density'] === '6') {
+                    data.inputs['in-live-heart-density'] = '5';
+                }
+                localStorage.setItem('LAYA_V58_CHEER_SPRITE_MIGRATED', '1');
             }
 
             // V18 迁移：5大改造模块（评论回复、中国风真实头像、消息角标 99+、弹幕默认白字黑边 + 竖屏 20%~60% 区域）
@@ -6755,25 +8990,101 @@ window.switchRightTab = function (mode) {
 
             window.__isRestoringStorage = true;
 
+            // ★ V57 一次性升级迁移：弹幕真人化去AI套话与彩色符号 + AI暗号默认关闭 + 通知栏Laya小图标默认显示
+            if (localStorage.getItem('LAYA_V57_LIVE_REALISM_MIGRATED') !== '1') {
+                if (data.inputs && data.inputs['in-live-danmaku-list']) {
+                    const oldDm = String(data.inputs['in-live-danmaku-list']);
+                    if (/氣氛拉滿|气氛拉满|太頂了|太顶了|治癒|治愈|天花板|絕絕子|yyds|羊🐑|🔥|💖|💕|🎉|🌈|🐳/i.test(oldDm)) {
+                        delete data.inputs['in-live-danmaku-list'];
+                    }
+                }
+                if (!data.checkboxes) data.checkboxes = {};
+                data.checkboxes['sw-live-ai-secret'] = false;
+                if (typeof data.checkboxes['sw-dy-sb-laya-icon'] === 'undefined') {
+                    data.checkboxes['sw-dy-sb-laya-icon'] = true;
+                }
+                localStorage.setItem('LAYA_V57_LIVE_REALISM_MIGRATED', '1');
+            }
+
+            // ★ V62 一次性升级迁移：弹幕默认升级为 25 条海外华人男性为主的真实自然长句，清理旧版 14 条短句缓存
+            if (localStorage.getItem('LAYA_V62_LONGER_OVERSEAS_MALE_MIGRATED') !== '1') {
+                if (data.inputs) {
+                    const oldDmTxt = String(data.inputs['in-live-danmaku-list'] || '');
+                    if (!__userModifiedFieldSet.has('in-live-danmaku-list') || /微醺小貓|星河少女|石頭baby/.test(oldDmTxt)) {
+                        delete data.inputs['in-live-danmaku-list'];
+                        __userModifiedFieldSet.delete('in-live-danmaku-list');
+                    }
+                    data.inputs['in-live-ai-dm-count'] = '25';
+                    data.inputs['in-dm-studio-ai-count'] = '25';
+                }
+                localStorage.setItem('LAYA_V62_LONGER_OVERSEAS_MALE_MIGRATED', '1');
+            }
+
+            const isSbLockedSaved = !!(data.checkboxes && data.checkboxes['sw-dy-sb-lock-refresh']);
+            const STATUS_BAR_LOCKABLE_FIELD_IDS = new Set([
+                'in-dy-sb-time', 'in-m-status-time', 'in-dyl-clock-time',
+                'in-dy-sb-battery', 'in-m-battery-pct', 'in-dyl-battery',
+                'sel-dy-sb-carrier', 'sw-dy-sb-speed', 'in-dy-sb-speed', 'sel-dy-sb-signal', 'sel-dy-sb-net',
+                'sw-dy-sb-charging', 'sw-dy-sb-lowpower', 'sw-dy-sb-bat-pct', 'sel-m-signal',
+                'sw-dy-sb-loc', 'sw-dy-sb-bt', 'sw-dy-sb-alarm', 'sw-dy-sb-mute',
+                'sw-dy-sb-hd', 'sw-dy-sb-vpn', 'sw-dy-sb-nfc', 'sw-dy-sb-dnd', 'sw-dy-sb-notifs',
+                'sel-dy-sb-laya-logo', 'sw-dy-sb-laya-icon'
+            ]);
+
+            // ★ V66 品牌全面焕新迁移：将浏览器旧缓存中所有遗留的 Laya 文案与状态栏小图标平滑升级为 SuSu 官方品牌与图标
+            if (localStorage.getItem('LAYA_TO_SUSU_REBRAND_V66') !== '1') {
+                if (data.inputs && typeof data.inputs === 'object') {
+                    Object.keys(data.inputs).forEach(k => {
+                        if (typeof data.inputs[k] === 'string' && /laya/i.test(data.inputs[k])) {
+                            data.inputs[k] = data.inputs[k].replace(/Laya/gi, 'SuSu');
+                        }
+                    });
+                }
+                if (!data.selects) data.selects = {};
+                if (data.selects['sel-dy-sb-laya-logo'] !== 'custom') {
+                    data.selects['sel-dy-sb-laya-logo'] = 'Laya2.png';
+                }
+                localStorage.setItem('LAYA_TO_SUSU_REBRAND_V66', '1');
+            }
+
             if (data.inputs) {
-                // 统一网页端与手机端的时间/进度缓存，防止旧版 23:18 覆盖导致进度条跳到 100% 最右端
+                // ★ V39 跨电脑全量同步迁移：自动清理其他电脑浏览器中残留的旧版直播间与底栏红点缓存（如「小鹿同學」「54.3萬」「高顏值精選」「粉絲螢光棒」「消息 3」）
+                if (!localStorage.getItem('LAYA_BETA_V39_FRESH_SYNC')) {
+                    if (data.inputs['in-dy-msg-count'] === '3') data.inputs['in-dy-msg-count'] = '99+';
+                    if (data.inputs['in-live-host-name'] === '小鹿同學') data.inputs['in-live-host-name'] = '小王小王';
+                    if (data.inputs['in-live-viewers-text'] === '54.3萬') data.inputs['in-live-viewers-text'] = '10.2萬';
+                    if (data.inputs['in-live-brand-tag'] === '高顏值精選') data.inputs['in-live-brand-tag'] = 'SuSu 精選';
+                    if (data.inputs['in-live-gift-name'] === '揮舞 粉絲螢光棒') data.inputs['in-live-gift-name'] = '送 嘉年華';
+                    if (data.inputs['in-live-gift-count'] === 'x99') data.inputs['in-live-gift-count'] = 'x9';
+                    localStorage.setItem('LAYA_BETA_V39_FRESH_SYNC', '1');
+                }
+                // 统一网页端、手机横屏端与竖屏全屏观看端的时间/进度缓存，完全保留用户设置的起始时间与总时长（包括 00:00:00 开头）
                 if (data.inputs['in-total-time']) {
                     data.inputs['in-m-total-time'] = data.inputs['in-total-time'];
+                    data.inputs['in-dyl-total-time'] = data.inputs['in-total-time'];
                 }
                 if (data.inputs['in-start-time']) {
                     data.inputs['in-m-start-time'] = data.inputs['in-start-time'];
-                }
-                const savedProg = parseFloat(data.inputs['in-progress'] || data.inputs['in-m-progress'] || '26');
-                if (savedProg >= 92 || savedProg <= 1) {
-                    data.inputs['in-progress'] = '26';
-                    data.inputs['in-m-progress'] = '26';
-                    data.inputs['in-start-time'] = '00:28:15';
-                    data.inputs['in-m-start-time'] = '00:28:15';
-                    data.inputs['in-total-time'] = '01:54:21';
-                    data.inputs['in-m-total-time'] = '01:54:21';
+                    data.inputs['in-dyl-start-time'] = data.inputs['in-start-time'];
                 }
                 Object.entries(data.inputs).forEach(([id, val]) => {
-                    if (id === 'in-m-start-time' || id === 'in-m-total-time' || id === 'in-m-progress' || id === 'in-progress') return;
+                    if (id === 'in-m-start-time' || id === 'in-m-total-time' || id === 'in-m-progress' || id === 'in-dyl-start-time' || id === 'in-dyl-total-time' || id === 'in-dyl-progress' || id === 'in-progress' || id === 'in-custom-sec' || id === 'in-media-scale' || id === 'in-pos-x' || id === 'in-pos-y') return;
+                    // 未被用户手动修改过的仿真数据不从旧缓存恢复，而是每次页面加载随机生成（若勾选了「锁定当前状态栏」则完整恢复状态栏字段）
+                    if (SIMULATION_TRANSIENT_FIELD_IDS.has(id) && !__userModifiedFieldSet.has(id) && !(isSbLockedSaved && STATUS_BAR_LOCKABLE_FIELD_IDS.has(id))) return;
+                    // 送礼停留时间、消失时间、最短/最长空窗间隔由独立 V3 存储管理，防止旧版 V12 缓存将其覆盖回 3.0 秒
+                    if (id === 'in-live-gift-stay-sec' || id === 'in-live-gift-fade-sec' || id === 'in-live-gift-gap-min' || id === 'in-live-gift-gap-max') return;
+                    if (id === 'in-live-gift-speed' && Number(val) <= 0) return;
+                    // 防止旧版直播间 8888 或 29/1000 缓存覆盖新版 1000~200万 点赞与在线人数
+                    if (id === 'in-live-host-id' && (val === '8888' || val === '1.8萬')) return;
+                    if (id === 'in-live-viewers' && (Number(val) <= 1000)) return;
+                    // 防止旧版缺少「來了」进场行或不足 6 行的残缺弹幕缓存覆盖新版自然混排直播弹幕（用户手动修改过的弹幕除外，完整保留）
+                    if (id === 'in-live-danmaku-list' && !__userModifiedFieldSet.has('in-live-danmaku-list')) {
+                        const sVal = String(val || '').trim();
+                        const lineArr = sVal.split(/[\r\n]+/).filter(Boolean);
+                        if (lineArr.length < 6 || (!sVal.includes('來了') && !sVal.includes('来了'))) {
+                            return;
+                        }
+                    }
                     const el = document.getElementById(id);
                     if (el) {
                         el.value = val;
@@ -6785,8 +9096,23 @@ window.switchRightTab = function (mode) {
             if (data.checkboxes) {
                 Object.entries(data.checkboxes).forEach(([id, checked]) => {
                     const el = document.getElementById(id);
-                    if (el) {
-                        el.checked = checked;
+                    if (!el) return;
+                    if (id === 'sw-live-ai-unl' || id === 'sw-dm-studio-ai-unl') return;
+                    if (SIMULATION_TRANSIENT_FIELD_IDS.has(id) && !__userModifiedFieldSet.has(id) && !(isSbLockedSaved && STATUS_BAR_LOCKABLE_FIELD_IDS.has(id))) return;
+                    // 每次打开页面始终默认开启直播间公屏弹幕自动滚动、礼物弹窗自动轮播与送完消失间隔，并默认关闭每行末尾假紫心
+                    if (id === 'sw-live-auto-roll-dm' || id === 'sw-live-auto-cycle-gift') {
+                        el.checked = true;
+                        return;
+                    }
+                    if (id === 'sw-live-gift-empty-gap') {
+                        return;
+                    }
+                    if (id === 'sw-live-dm-row-heart' || id === 'sw-dy-land-box') {
+                        el.checked = false;
+                        return;
+                    }
+                    el.checked = checked;
+                    if (id !== 'sw-dy-sb-lock-refresh') {
                         el.dispatchEvent(new Event('change'));
                     }
                 });
@@ -6794,8 +9120,9 @@ window.switchRightTab = function (mode) {
 
             if (data.selects) {
                 Object.entries(data.selects).forEach(([id, val]) => {
-                    // 每次打开页面始终默认 1.0x 原速，防止历史缓存 3.0x 导致视频播放和录制被加速成 1/3 时长
-                    if (id === 'sel-preview-speed' || id === 'jy-sel-speed') return;
+                    // 每次打开页面始终默认 1.0x 原速，且录制秒数由视频时间轴区间 (LAYA_LAST_MEDIA_STATE) 精确接管
+                    if (id === 'sel-preview-speed' || id === 'jy-sel-speed' || id === 'sel-record-sec' || id === 'sel-crop-orient') return;
+                    if (SIMULATION_TRANSIENT_FIELD_IDS.has(id) && !__userModifiedFieldSet.has(id) && !(isSbLockedSaved && STATUS_BAR_LOCKABLE_FIELD_IDS.has(id))) return;
                     const el = document.getElementById(id);
                     if (el) {
                         el.value = val;
@@ -6819,32 +9146,35 @@ window.switchRightTab = function (mode) {
                 selLogoVersion.value = data.logoVersion;
                 applyLogoVersion(data.logoVersion);
             } else {
-                applyLogoVersion('Laya.png');
+                if (selLogoVersion) selLogoVersion.value = 'Laya2.png';
+                applyLogoVersion('Laya2.png');
             }
 
-            if (data.avatar && dyAvatarImg && data.avatarIsCustom && !data.avatar.includes('pravatar.cc') && !data.avatar.includes('dicebear.com')) {
+            if (__userModifiedFieldSet.has('dy-author-avatar') && data.avatar && dyAvatarImg && data.avatarIsCustom && !data.avatar.includes('pravatar.cc') && !data.avatar.includes('dicebear.com')) {
                 syncAuthorAvatarEverywhere(data.avatar, true);
             } else {
-                randomizeAuthorChineseAvatar(false);
+                randomizeAuthorChineseAvatar(false, false);
             }
 
             if (data.skin && selMobileSkin) {
                 selMobileSkin.value = data.skin;
                 applyMobileSkin(data.skin);
             }
-            // 强制确保页面加载时：顶部标签栏默认停在「推薦」(idx=1)，底部导航默认停在「視頻」(idx=2)，且右侧头像默认未关注带红色 + 号
+            // 恢复刷新前所在的顶部/底部导航标签、画幅模式与直播间状态
+            const savedTopIdx = (typeof data.layaAppTopIdx === 'number' && data.layaAppTopIdx >= 0) ? data.layaAppTopIdx : 1;
+            const savedBotIdx = (typeof data.layaAppBotIdx === 'number' && data.layaAppBotIdx >= 0) ? data.layaAppBotIdx : 2;
             const topItems = document.querySelectorAll('#laya-app-nav-tabs .laya-app-nav-item');
             if (topItems.length) {
-                topItems.forEach((el, idx) => el.classList.toggle('active', idx === 1));
+                topItems.forEach((el, idx) => el.classList.toggle('active', idx === savedTopIdx));
             }
             const botItems = document.querySelectorAll('#laya-app-bottom-tabs .laya-app-tab-item');
             if (botItems.length) {
-                botItems.forEach((el, idx) => el.classList.toggle('active', idx === 2));
+                botItems.forEach((el, idx) => el.classList.toggle('active', idx === savedBotIdx));
             }
             if (typeof setRightAvatarFollowedByTab === 'function') {
-                setRightAvatarFollowedByTab(false);
+                setRightAvatarFollowedByTab(savedTopIdx === 0);
             }
-            if (data.viewportMode && window.PlayerEngine && typeof window.PlayerEngine.activateViewportMode === 'function') {
+            if (data.viewportMode && ['mode-pc', 'mode-mobile-land', 'mode-mobile-port', 'mode-dy-land'].includes(data.viewportMode) && window.PlayerEngine && typeof window.PlayerEngine.activateViewportMode === 'function') {
                 window.PlayerEngine.activateViewportMode(data.viewportMode);
             }
 
@@ -6914,12 +9244,21 @@ window.switchRightTab = function (mode) {
                             if (it.dateLoc && mainlandProvs.some(p => it.dateLoc.includes(p))) {
                                 it.dateLoc = randomDateLoc(window.CommentEngine.ipRegion, window.CommentEngine.pubWindowHours);
                             }
-                            if (!it.avatar || it.avatar.includes('pravatar.cc') || it.avatar.includes('dicebear.com')) {
+                            const isFileProto = typeof window !== 'undefined' && window.location && window.location.protocol === 'file:';
+                            const isBadExternalAvatar = (u) => !u || /pravatar\.cc|dicebear\.com|randomuser\.me|unsplash\.com/i.test(u) || (isFileProto && /^https?:\/\//i.test(u));
+                            if (isBadExternalAvatar(it.avatar)) {
                                 it.avatar = buildOnlineAvatarUrl(`mig_${idx}`, window.CommentEngine.apiMode);
                                 it.avatarDataUrl = '';
                             }
                             if (!Array.isArray(it.replies)) {
                                 it.replies = [];
+                            } else {
+                                it.replies.forEach((rep, rIdx) => {
+                                    if (rep && !rep.isAuthor && isBadExternalAvatar(rep.avatar || '')) {
+                                        rep.avatar = buildOnlineAvatarUrl(`mig_rep_${idx}_${rIdx}`, window.CommentEngine.apiMode);
+                                        rep.avatarDataUrl = '';
+                                    }
+                                });
                             }
                         });
                         window.CommentEngine.list = cd.list;
@@ -6952,7 +9291,41 @@ window.switchRightTab = function (mode) {
                 window.CommentEngine.applyDrawerLayoutVars();
                 window.CommentEngine.renderStage();
                 window.CommentEngine.renderEditor();
-                window.CommentEngine.setDrawerOpen(!!cd.isOpen, false);
+                if (!data.liveRoomOpen) {
+                    window.CommentEngine.setDrawerOpen(!!cd.isOpen, false);
+                }
+            }
+
+            // 若刷新前用户正在直播间内，刷新后自动停留在直播间页面并恢复放大查看状态，且右侧直接对齐【🔴 直播间专属设置】
+            if (data.viewportMode === 'mode-mobile-port' && data.liveRoomOpen) {
+                if (typeof window.enterLayaLiveRoom === 'function') {
+                    window.enterLayaLiveRoom({ silentToast: true, preserveScroll: true });
+                }
+                if (data.liveZoomEditing && typeof window.syncLiveZoomEditingUI === 'function') {
+                    window.syncLiveZoomEditingUI(true);
+                }
+                setActiveQuickAccessItem('card-dy-live-settings', true);
+                const rightSideEl = document.getElementById('right-sidebar');
+                const liveCardEl = document.getElementById('card-dy-live-settings');
+                if (rightSideEl && liveCardEl) {
+                    setTimeout(() => {
+                        const sideRect = rightSideEl.getBoundingClientRect();
+                        const cardRect = liveCardEl.getBoundingClientRect();
+                        rightSideEl.scrollTop = Math.max(0, rightSideEl.scrollTop + (cardRect.top - sideRect.top) - 12);
+                    }, 90);
+                }
+            } else {
+                if (data.activeQaCardId && typeof setActiveQuickAccessItem === 'function') {
+                    setActiveQuickAccessItem(data.activeQaCardId, true);
+                }
+                if (typeof data.rightSidebarScrollTop === 'number' && data.rightSidebarScrollTop > 0) {
+                    const rightSideEl = document.getElementById('right-sidebar');
+                    if (rightSideEl) {
+                        setTimeout(() => {
+                            rightSideEl.scrollTop = data.rightSidebarScrollTop;
+                        }, 90);
+                    }
+                }
             }
 
             if (window.PlayerEngine && typeof window.PlayerEngine.checkMediaAspect === 'function') {
@@ -6970,24 +9343,319 @@ window.switchRightTab = function (mode) {
 
     const btnGlobalReset = document.getElementById('btn-global-reset');
     if (btnGlobalReset) {
-        btnGlobalReset.addEventListener('click', () => {
-            if (confirm('确认要一键清除所有本地修改并恢复出厂默认设置吗？')) {
+        btnGlobalReset.addEventListener('click', async () => {
+            if (confirm('确认要一键清除所有本地修改（包括已上传的视频/图片素材）并回到最开始的初始状态吗？')) {
+                window.__isResettingAll = true;
+                if (saveTimeout) clearTimeout(saveTimeout);
                 localStorage.removeItem(STORAGE_KEY);
+                localStorage.removeItem('LAYA_LAST_MEDIA_STATE');
+                localStorage.removeItem('LAYA_PREVIEW_VOLUME_V1');
+                localStorage.removeItem(USER_MODIFIED_FIELDS_KEY);
+                localStorage.removeItem(USED_NICKNAMES_STORAGE_KEY);
+                localStorage.removeItem(USED_AVATARS_STORAGE_KEY);
+                localStorage.removeItem(AI_NICKNAMES_CACHE_KEY);
+                localStorage.removeItem(DYNAMIC_AVATARS_CACHE_KEY);
+                localStorage.removeItem(LAST_SB_SNAPSHOT_KEY);
+                localStorage.removeItem(ACTIVE_SB_APP_ICONS_KEY);
+                localStorage.removeItem(CUSTOM_SB_APP_ICONS_KEY);
+                try { localStorage.removeItem('LAYA_USED_DANMAKU_TEXTS_V1'); } catch (_e) {}
+                if (window.LayaMediaPersistDB && typeof window.LayaMediaPersistDB.clearMedia === 'function') {
+                    try {
+                        await window.LayaMediaPersistDB.clearMedia();
+                    } catch (e) {}
+                }
                 location.reload();
             }
         });
     }
 
+    // ★ V62 全面升级：每次打开或刷新网页，状态栏时间、电量、运营商、网络、系统小图标、Laya 标样式、真实软件通知图标全部自动换一套（绝不与上次相同！）
+    function randomizeFullStatusBarEveryRefresh(showToastNotice = false) {
+        const prevState = (() => {
+            try {
+                return JSON.parse(localStorage.getItem(LAST_SB_SNAPSHOT_KEY) || '{}') || {};
+            } catch (e) {
+                return {};
+            }
+        })();
+
+        const wasAuto = window.__isAutoRandomizing;
+        window.__isAutoRandomizing = true;
+        try {
+            // 1) 状态栏时间（08:00 ~ 23:59），保证与上一次刷新完全不同
+            let randClock = generateRandomClockTime08To23();
+            let guard = 0;
+            while (randClock === prevState.time && guard++ < 25) {
+                randClock = generateRandomClockTime08To23();
+            }
+            syncAllPhoneClockTimes(randClock, false);
+
+            // 2) 电量（21% ~ 99%），保证与上一次相差至少 5% 以上，同时随机快充闪电或低电量色彩
+            let randBat = Math.floor(Math.random() * 79) + 21;
+            guard = 0;
+            while (typeof prevState.bat === 'number' && Math.abs(randBat - prevState.bat) < 6 && guard++ < 25) {
+                randBat = Math.floor(Math.random() * 79) + 21;
+            }
+            if (inDySbBattery) inDySbBattery.value = String(randBat);
+            if (txtDySbBattery) txtDySbBattery.textContent = randBat + '%';
+            if (inMBatteryPct) {
+                inMBatteryPct.value = String(randBat);
+                inMBatteryPct.dispatchEvent(new Event('input'));
+            }
+            const inDylBat = document.getElementById('in-dyl-battery');
+            if (inDylBat) {
+                inDylBat.value = String(randBat);
+                inDylBat.dispatchEvent(new Event('input'));
+            }
+            const isChg = Math.random() < 0.28;
+            if (swDySbCharging) swDySbCharging.checked = isChg;
+            if (swDySbLowpower) swDySbLowpower.checked = (!isChg && randBat <= 29 && Math.random() < 0.65);
+            if (swDySbBatPct) swDySbBatPct.checked = Math.random() < 0.86;
+
+            // 3) 运营商（优先台港澳新马美加澳等海外主流运营商或清爽无运营商，保证与上次不同）
+            if (selDySbCarrier && selDySbCarrier.options.length > 0) {
+                const allValidCarriers = Array.from(selDySbCarrier.options)
+                    .map(o => o.value)
+                    .filter(v => v !== 'none' && !['中国移动', '中国联通', '中国电信', '中国广电'].includes(v));
+                let nextCarrier = '';
+                guard = 0;
+                do {
+                    if (Math.random() < 0.22) {
+                        nextCarrier = '';
+                    } else if (allValidCarriers.length > 0) {
+                        nextCarrier = allValidCarriers[Math.floor(Math.random() * allValidCarriers.length)];
+                    }
+                } while (nextCarrier === prevState.carrier && guard++ < 20);
+                selDySbCarrier.value = nextCarrier;
+            }
+
+            // 4) 信号条 + Wi-Fi/5G/5G-A/4G 网络 + 实时网速（保证网络标识与上次不同）
+            if (selDySbSignal && selDySbSignal.options.length > 0) {
+                const sigChoices = ['single-4', 'single-3', 'dual-4', 'dual-3'];
+                const validSigs = sigChoices.filter(v => Array.from(selDySbSignal.options).some(o => o.value === v));
+                if (validSigs.length > 0) {
+                    let nextSig = validSigs[Math.floor(Math.random() * validSigs.length)];
+                    if (validSigs.length > 1 && nextSig === prevState.sig) {
+                        nextSig = validSigs[(validSigs.indexOf(nextSig) + 1) % validSigs.length];
+                    }
+                    selDySbSignal.value = nextSig;
+                }
+            }
+            if (selDySbNet && selDySbNet.options.length > 0) {
+                const netChoices = ['wifi', '5g', '5ga', 'wifi+5g', '4g'];
+                const validNets = netChoices.filter(v => Array.from(selDySbNet.options).some(o => o.value === v));
+                if (validNets.length > 0) {
+                    let nextNet = validNets[Math.floor(Math.random() * validNets.length)];
+                    guard = 0;
+                    while (validNets.length > 1 && nextNet === prevState.net && guard++ < 15) {
+                        nextNet = validNets[Math.floor(Math.random() * validNets.length)];
+                    }
+                    selDySbNet.value = nextNet;
+                }
+            }
+            if (swDySbSpeed) {
+                // 避免左侧已有运营商+软件图标+Laya标时右侧还过挤，约 42% 概率显示实时网速
+                swDySbSpeed.checked = Math.random() < 0.42;
+            }
+            if (inDySbSpeed) {
+                inDySbSpeed.value = (0.7 + Math.random() * 18.5).toFixed(1) + 'M/s';
+            }
+            if (selMSignal && selMSignal.options.length > 0) {
+                selMSignal.selectedIndex = Math.floor(Math.random() * selMSignal.options.length);
+                selMSignal.dispatchEvent(new Event('change'));
+            }
+
+            // 5) 系统小图标组合（定位、蓝牙、闹钟、静音、HD、VPN、NFC、勿扰）每次刷新随机组合 1~3 个，绝不与上次雷同
+            const sysPool = [
+                { el: swDySbLoc, key: 'loc', p: 0.46 },
+                { el: swDySbBt, key: 'bt', p: 0.44 },
+                { el: swDySbAlarm, key: 'alarm', p: 0.36 },
+                { el: swDySbMute, key: 'mute', p: 0.22 },
+                { el: swDySbHd, key: 'hd', p: 0.28 },
+                { el: swDySbVpn, key: 'vpn', p: 0.20 },
+                { el: swDySbNfc, key: 'nfc', p: 0.18 },
+                { el: swDySbDnd, key: 'dnd', p: 0.14 }
+            ];
+            let sysCombo = '';
+            for (let attempt = 0; attempt < 20; attempt++) {
+                const chosen = [];
+                sysPool.forEach(it => {
+                    if (Math.random() < it.p && chosen.length < 3) chosen.push(it.key);
+                });
+                if (chosen.length === 0) {
+                    const fallbackIt = sysPool[Math.floor(Math.random() * 4)];
+                    chosen.push(fallbackIt.key);
+                }
+                sysCombo = chosen.sort().join(',');
+                if (sysCombo !== prevState.sysCombo) {
+                    sysPool.forEach(it => {
+                        if (it.el) it.el.checked = chosen.includes(it.key);
+                    });
+                    break;
+                }
+            }
+
+            // 6) 状态栏 SuSu 小图标样式（默认固定展示最新 SuSu 官方图片 Logo，除非用户主动选择了自定义上传图标）
+            let nextLayaKey = selDySbLayaLogo ? selDySbLayaLogo.value : 'Laya2.png';
+            if (selDySbLayaLogo && (!swDySbLayaIcon || swDySbLayaIcon.checked) && nextLayaKey !== 'custom') {
+                selDySbLayaLogo.value = 'Laya2.png';
+            }
+
+            // 7) 真实多软件通知图标（X、Ins、短信、WhatsApp、TG、LINE、Gmail、微信等）每次刷新随机换一套 1~3 个，绝不重样！
+            activeSbAppIconKeys = pickRandomSbAppIconCombo(prevState.appCombo || activeSbAppIconKeys.join(','));
+            if (swDySbNotifs) swDySbNotifs.checked = true;
+            saveActiveSbAppIcons();
+
+            renderDyStatusBar();
+
+            // 记录本次状态栏完整快照（既用于防下次刷新雷同，也用于勾选「锁定当前状态栏」时 100% 精准还原）
+            captureCurrentStatusBarSnapshot();
+
+            if (showToastNotice) {
+                const appNames = activeSbAppIconKeys
+                    .map(k => (getAllAvailableSbAppIcons().find(it => it.key === k) || {}).label)
+                    .filter(Boolean)
+                    .join('/');
+                window.showToast(`🎲 状态栏已全量换新：${randClock} · ${randBat}% · 通知[${appNames}]`);
+            }
+        } finally {
+            window.__isAutoRandomizing = wasAuto;
+        }
+    }
+    window.randomizeFullStatusBarEveryRefresh = randomizeFullStatusBarEveryRefresh;
+
+    function captureCurrentStatusBarSnapshot() {
+        try {
+            const sysPairs = [
+                ['loc', swDySbLoc], ['bt', swDySbBt], ['alarm', swDySbAlarm], ['mute', swDySbMute],
+                ['hd', swDySbHd], ['vpn', swDySbVpn], ['nfc', swDySbNfc], ['dnd', swDySbDnd]
+            ];
+            const activeSys = sysPairs.filter(([, el]) => el && el.checked).map(([k]) => k).sort().join(',');
+            const snap = {
+                time: (inDySbTime && inDySbTime.value) ? inDySbTime.value : (dySbTime ? dySbTime.textContent.trim() : '20:30'),
+                bat: parseInt((inDySbBattery && inDySbBattery.value) || '80', 10) || 80,
+                charging: !!(swDySbCharging && swDySbCharging.checked),
+                lowpower: !!(swDySbLowpower && swDySbLowpower.checked),
+                batPctOn: swDySbBatPct ? !!swDySbBatPct.checked : true,
+                carrier: selDySbCarrier ? selDySbCarrier.value : '',
+                sig: selDySbSignal ? selDySbSignal.value : 'single-4',
+                mSigIdx: selMSignal ? selMSignal.selectedIndex : 0,
+                net: selDySbNet ? selDySbNet.value : '5g',
+                speedOn: !!(swDySbSpeed && swDySbSpeed.checked),
+                speedVal: (inDySbSpeed && inDySbSpeed.value) ? inDySbSpeed.value : '6.8M/s',
+                sysCombo: activeSys,
+                layaIconOn: swDySbLayaIcon ? !!swDySbLayaIcon.checked : true,
+                layaKey: selDySbLayaLogo ? selDySbLayaLogo.value : 'Laya2.png',
+                notifsOn: swDySbNotifs ? !!swDySbNotifs.checked : true,
+                appCombo: activeSbAppIconKeys.join(',')
+            };
+            localStorage.setItem(LAST_SB_SNAPSHOT_KEY, JSON.stringify(snap));
+        } catch (e) {}
+    }
+    window.captureCurrentStatusBarSnapshot = captureCurrentStatusBarSnapshot;
+
+    function restoreLockedStatusBarSnapshot() {
+        try {
+            const snap = JSON.parse(localStorage.getItem(LAST_SB_SNAPSHOT_KEY) || '{}');
+            if (!snap || typeof snap !== 'object') {
+                renderDyStatusBar();
+                return;
+            }
+            if (snap.time) {
+                syncAllPhoneClockTimes(snap.time, false);
+            }
+            if (typeof snap.bat === 'number' && !Number.isNaN(snap.bat)) {
+                if (inDySbBattery) inDySbBattery.value = String(snap.bat);
+                if (txtDySbBattery) txtDySbBattery.textContent = snap.bat + '%';
+                if (inMBatteryPct) {
+                    inMBatteryPct.value = String(snap.bat);
+                    inMBatteryPct.dispatchEvent(new Event('input'));
+                }
+                const inDylBat = document.getElementById('in-dyl-battery');
+                if (inDylBat) {
+                    inDylBat.value = String(snap.bat);
+                    inDylBat.dispatchEvent(new Event('input'));
+                }
+            }
+            if (typeof snap.charging === 'boolean' && swDySbCharging) swDySbCharging.checked = snap.charging;
+            if (typeof snap.lowpower === 'boolean' && swDySbLowpower) swDySbLowpower.checked = snap.lowpower;
+            if (typeof snap.batPctOn === 'boolean' && swDySbBatPct) swDySbBatPct.checked = snap.batPctOn;
+            if (typeof snap.carrier === 'string' && selDySbCarrier) selDySbCarrier.value = snap.carrier;
+            if (typeof snap.sig === 'string' && selDySbSignal) selDySbSignal.value = snap.sig;
+            if (typeof snap.mSigIdx === 'number' && selMSignal && selMSignal.options[snap.mSigIdx]) {
+                selMSignal.selectedIndex = snap.mSigIdx;
+                selMSignal.dispatchEvent(new Event('change'));
+            }
+            if (typeof snap.net === 'string' && selDySbNet) selDySbNet.value = snap.net;
+            if (typeof snap.speedOn === 'boolean' && swDySbSpeed) swDySbSpeed.checked = snap.speedOn;
+            if (typeof snap.speedVal === 'string' && inDySbSpeed) inDySbSpeed.value = snap.speedVal;
+            if (typeof snap.sysCombo === 'string') {
+                const chosenSet = new Set(snap.sysCombo.split(',').filter(Boolean));
+                const sysMap = [
+                    ['loc', swDySbLoc], ['bt', swDySbBt], ['alarm', swDySbAlarm], ['mute', swDySbMute],
+                    ['hd', swDySbHd], ['vpn', swDySbVpn], ['nfc', swDySbNfc], ['dnd', swDySbDnd]
+                ];
+                sysMap.forEach(([k, el]) => {
+                    if (el) el.checked = chosenSet.has(k);
+                });
+            }
+            if (typeof snap.layaIconOn === 'boolean' && swDySbLayaIcon) swDySbLayaIcon.checked = snap.layaIconOn;
+            if (typeof snap.layaKey === 'string' && selDySbLayaLogo) selDySbLayaLogo.value = snap.layaKey;
+            if (typeof snap.notifsOn === 'boolean' && swDySbNotifs) swDySbNotifs.checked = snap.notifsOn;
+            if (typeof snap.appCombo === 'string') {
+                const validKeys = new Set(getAllAvailableSbAppIcons().map(i => i.key));
+                activeSbAppIconKeys = snap.appCombo.split(',').map(s => s.trim()).filter(k => validKeys.has(k));
+                saveActiveSbAppIcons();
+            }
+            renderSbAppIconsPicker();
+            renderDyStatusBar();
+        } catch (e) {
+            renderDyStatusBar();
+        }
+    }
+
+    // ★ 问题四核心实现：每次页面加载/刷新时，状态栏（除非勾选锁定开关）+ 互动量 + 评论昵称头像 + 直播间全量换新
+    function randomizeUneditedSimulationDataOnBoot() {
+        window.__isAutoRandomizing = true;
+        try {
+            const isSbLocked = !!(swDySbLockRefresh && swDySbLockRefresh.checked);
+            if (!isSbLocked) {
+                randomizeFullStatusBarEveryRefresh(false);
+            } else {
+                restoreLockedStatusBarSnapshot();
+            }
+
+            // 4) 竖屏右下角点赞/评论/收藏/转发每次打开成比例随机（评论≈点赞1/30，收藏≈1/80，转发≈1/50），自动保留用户已手动修改过的单项
+            if (typeof randomizeViralMetricsByDuration === 'function') {
+                randomizeViralMetricsByDuration(null, false, true);
+            }
+
+            // 5) 评论区昵称与头像去重轮换（若用户未手动增删改评论）
+            if (!__userModifiedFieldSet.has('cmt-list-manual') && window.CommentEngine && typeof window.CommentEngine.refreshUnmodifiedIdentitiesOnBoot === 'function') {
+                window.CommentEngine.refreshUnmodifiedIdentitiesOnBoot();
+            }
+
+            // 6) 直播间实时数字每次打开随机：主播昵称、在线人数(1000~200万)、本场点赞(=在线人数若干倍)、右上角3张观众头像、送礼人名与头像
+            if (typeof window.__randomizeLiveRoomSimulationOnBoot === 'function') {
+                window.__randomizeLiveRoomSimulationOnBoot();
+            }
+        } finally {
+            window.__isAutoRandomizing = false;
+        }
+    }
+    window.randomizeUneditedSimulationDataOnBoot = randomizeUneditedSimulationDataOnBoot;
+
     setTimeout(() => {
+        const hadSavedState = !!localStorage.getItem(STORAGE_KEY);
         loadAllFromStorage();
-        // ★ 每次打开或刷新网站，所有板块的手机状态栏时间始终同步为打开/刷新时的真实时间
-        syncAllPhoneClockTimes(getCurrentRealClockTime(), false);
-        // ★ 每次打开页面读取完配置后，自动重新在 1:20:00 ~ 2:30:00 之间随机生成总片长
-        if (window.PlayerEngine && typeof window.PlayerEngine.randomizeDuration === 'function') {
+        if (!hadSavedState && window.PlayerEngine && typeof window.PlayerEngine.randomizeDuration === 'function') {
             window.PlayerEngine.randomizeDuration(false);
         }
-        // ★ 每次打开或刷新页面，严格按图3时长规律自动随机生成新的点赞(5000~100万)、评论、收藏、分享与热点在看人数(15万~200万)
-        randomizeViralMetricsByDuration(null, false);
+        // ★ 在 140ms 直播间迁移初始化完成后（155ms），对所有未手动修改过的状态栏、互动量、评论身份与直播间仿真数据统一执行一次去重随机
+        setTimeout(() => {
+            window.__isInitialPreBoot = false;
+            randomizeUneditedSimulationDataOnBoot();
+        }, 55);
     }, 100);
 
     /* ==========================================================================
@@ -7011,6 +9679,7 @@ window.switchRightTab = function (mode) {
     if (btnToggleLang) {
         btnToggleLang.addEventListener('click', () => {
             isTraditional = !isTraditional;
+            window.__currentLangMode = isTraditional ? 'trad' : 'simp';
             const dict = isTraditional ? s2tDict : t2sDict;
             if (!renderTarget) return;
 
@@ -7027,6 +9696,8 @@ window.switchRightTab = function (mode) {
             if (window.SubtitleEngine && window.SubtitleEngine.enabled) {
                 window.SubtitleEngine.setLanguage(isTraditional ? 'trad' : 'simp', false);
             }
+            if (typeof renderLiveChatBubbles === 'function') renderLiveChatBubbles(false);
+            if (typeof renderLiveJoinTicker === 'function') renderLiveJoinTicker(false);
             window.showToast(isTraditional ? '画面已切换为：繁体中文' : '画面已切换为：简体中文');
         });
     }
@@ -7035,6 +9706,7 @@ window.switchRightTab = function (mode) {
        ★ 辅助函数：确保克隆节点 100% 注入你绑定的真实蓝/紫原图，绝不替换为假图
        ========================================================================== */
     function injectRealLogosToClonedDoc(clonedDoc) {
+        try {
         const curKey = selLogoVersion ? selLogoVersion.value : 'Laya.png';
         const activeRealSrc = getActiveLogoSrc(curKey);
         const isLightMode = !!(renderTarget && renderTarget.classList.contains('theme-light'));
@@ -7043,24 +9715,112 @@ window.switchRightTab = function (mode) {
             const clonedImg = clonedDoc.getElementById(id);
             if (clonedImg) clonedImg.src = activeRealSrc;
         });
+        const clonedLiveLayaMiniLogo = clonedDoc.getElementById('live-laya-mini-logo');
+        if (clonedLiveLayaMiniLogo) {
+            clonedLiveLayaMiniLogo.src = getActiveLogoSrc('Laya2.png');
+        }
+        const sbKey = (selDySbLayaLogo && selDySbLayaLogo.value) ? selDySbLayaLogo.value : 'Laya2.png';
+        const sbExportSrc = getStatusBarLayaIconSrc(sbKey, true);
+        ['dy-sb-laya-icon', 'm-sb-laya-icon', 'dyl-sb-laya-icon'].forEach(sbId => {
+            const clonedSbIcon = clonedDoc.getElementById(sbId);
+            if (clonedSbIcon && sbExportSrc) {
+                clonedSbIcon.src = sbExportSrc;
+            }
+        });
 
-        const avatarSrc = (dyAvatarImg && dyAvatarImg.dataset.custom === 'true') ? dyAvatarImg.src : activeRealSrc;
+        // ★ 固化三端顶部状态栏内所有 SVG（含 X / Ins / 短信 / WhatsApp / TG 等真实通知图标与系统图标）的命名空间、像素宽高与显式颜色，防止 html2canvas 序列化时 currentColor 变纯黑隐形
+        const sbResolvedColor = isLightMode ? '#161823' : '#ffffff';
+        clonedDoc.querySelectorAll('#dy-status-bar svg, #m-status-bar svg, #dyl-status-bar svg, .dy-sb-notif-svg').forEach(svgEl => {
+            if (!svgEl.getAttribute('xmlns')) {
+                svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+            }
+            const rawW = parseFloat(svgEl.getAttribute('width') || '') || 12;
+            const rawH = parseFloat(svgEl.getAttribute('height') || '') || 12;
+            svgEl.setAttribute('width', String(Math.round(rawW)));
+            svgEl.setAttribute('height', String(Math.round(rawH)));
+            svgEl.style.color = sbResolvedColor;
+            if (svgEl.getAttribute('fill') === 'currentColor') {
+                svgEl.setAttribute('fill', sbResolvedColor);
+            }
+            if (svgEl.getAttribute('stroke') === 'currentColor') {
+                svgEl.setAttribute('stroke', sbResolvedColor);
+            }
+            svgEl.querySelectorAll('*').forEach(child => {
+                if (child.getAttribute('fill') === 'currentColor') {
+                    child.setAttribute('fill', sbResolvedColor);
+                }
+                if (child.getAttribute('stroke') === 'currentColor') {
+                    child.setAttribute('stroke', sbResolvedColor);
+                }
+            });
+        });
+
+        // 同步直播间礼物弹窗左侧真人头像/自定义头像到导出画布，绝不回退为蓝色 Laya 图标
+        const origGiftAv = document.getElementById('live-gift-sender-av');
+        const clonedGiftAv = clonedDoc.getElementById('live-gift-sender-av');
+        if (origGiftAv && clonedGiftAv) {
+            const giftAvSrc = origGiftAv.getAttribute('data-export-src') || origGiftAv.src;
+            if (giftAvSrc) clonedGiftAv.src = giftAvSrc;
+        }
+
+        // 同步直播间右上角 3 个真人/抖音默认观众头像的 DataURL 到导出画布，确保绝不回退为蓝色 Laya
+        const origAudImgs = document.querySelectorAll('#live-aud-avatars .live-aud-img');
+        const clonedAudImgs = clonedDoc.querySelectorAll('#live-aud-avatars .live-aud-img');
+        origAudImgs.forEach((oImg, idx) => {
+            const cImg = clonedAudImgs[idx];
+            if (!cImg) return;
+            const safeSrc = oImg.getAttribute('data-export-src') || oImg.src;
+            if (safeSrc) cImg.src = safeSrc;
+        });
+
+        // 锁定直播间礼物进场提示条在导出截图/视频时处于完全滑入可见状态
+        const clonedGiftBanner = clonedDoc.getElementById('live-gift-combo-banner');
+        if (clonedGiftBanner) {
+            clonedGiftBanner.style.setProperty('animation', 'none', 'important');
+            clonedGiftBanner.style.setProperty('opacity', '1', 'important');
+            clonedGiftBanner.style.setProperty('transform', 'none', 'important');
+        }
+
+        const rawDyAvSrc = dyAvatarImg
+            ? (dyAvatarImg.getAttribute('data-export-src') || dyAvatarImg.getAttribute('src') || dyAvatarImg.src || '')
+            : '';
+        const avatarSrc = (rawDyAvSrc && !rawDyAvSrc.endsWith('Laya.png') && !rawDyAvSrc.endsWith('Laya2.png') && !rawDyAvSrc.endsWith('SuSu.png'))
+            ? rawDyAvSrc
+            : activeRealSrc;
         const clonedAvatar = clonedDoc.getElementById('dy-avatar-img');
         if (clonedAvatar) clonedAvatar.src = avatarSrc;
         const clonedVinylAvatar = clonedDoc.getElementById('dy-vinyl-img');
         if (clonedVinylAvatar) clonedVinylAvatar.src = avatarSrc;
         const clonedDylAvatar = clonedDoc.getElementById('dyl-disp-avatar');
         if (clonedDylAvatar) clonedDylAvatar.src = avatarSrc;
+        const origLiveHostAv = document.getElementById('live-host-avatar');
         const clonedLiveAvatar = clonedDoc.getElementById('live-host-avatar');
-        if (clonedLiveAvatar) clonedLiveAvatar.src = avatarSrc;
+        if (clonedLiveAvatar) {
+            const liveHostSrc = (origLiveHostAv && (origLiveHostAv.getAttribute('data-export-src') || origLiveHostAv.src)) || avatarSrc;
+            clonedLiveAvatar.src = liveHostSrc;
+        }
         const clonedFeatLogo = clonedDoc.getElementById('dy-featured-logo-img');
         if (clonedFeatLogo) clonedFeatLogo.src = activeRealSrc;
 
-        // 导出时隐藏「待进入直播提示胶囊」与直播间右上角辅助关闭按钮
+        // 精确锁定「點擊進入直播間」胶囊与「你的關注▾」胶囊在导出画布中的水平正中坐标
+        const origArmedTip = document.getElementById('dy-live-armed-tip');
         const clonedArmedTip = clonedDoc.getElementById('dy-live-armed-tip');
-        if (clonedArmedTip) clonedArmedTip.style.setProperty('display', 'none', 'important');
-        const clonedLiveExitBtn = clonedDoc.getElementById('live-btn-exit-top');
-        if (clonedLiveExitBtn) clonedLiveExitBtn.style.setProperty('display', 'none', 'important');
+        if (origArmedTip && clonedArmedTip && renderTarget && renderTarget.classList.contains('dy-live-preview')) {
+            const targetW = renderTarget.offsetWidth || 360;
+            const tipW = origArmedTip.offsetWidth || 138;
+            clonedArmedTip.style.setProperty('left', Math.max(0, Math.round((targetW - tipW) / 2)) + 'px', 'important');
+            clonedArmedTip.style.setProperty('right', 'auto', 'important');
+            clonedArmedTip.style.setProperty('margin', '0', 'important');
+        }
+        const origFollowDrop = document.getElementById('dy-live-follow-drop');
+        const clonedFollowDrop = clonedDoc.getElementById('dy-live-follow-drop');
+        if (origFollowDrop && clonedFollowDrop && renderTarget && renderTarget.classList.contains('dy-live-preview')) {
+            const targetW = renderTarget.offsetWidth || 360;
+            const dropW = origFollowDrop.offsetWidth || 86;
+            clonedFollowDrop.style.setProperty('left', Math.max(0, Math.round((targetW - dropW) / 2)) + 'px', 'important');
+            clonedFollowDrop.style.setProperty('right', 'auto', 'important');
+            clonedFollowDrop.style.setProperty('margin', '0', 'important');
+        }
 
         // ★ 同步右侧头像「已关注」状态（点击顶部「關注」标签后：头像紫色边框，无红色 + 号）到导出画布
         const origAvatarWrap = document.getElementById('dy-avatar-click');
@@ -7105,8 +9865,15 @@ window.switchRightTab = function (mode) {
             clonedLiveInp.parentNode.replaceChild(fakeLiveInp, clonedLiveInp);
         }
 
-        // ★ 截图导出时锁定直播间漂浮弹幕与右侧飘心在当前画面上的实时像素位置
+        // ★ 截图导出时锁定直播间漂浮弹幕与右侧飘心在当前画面上的实时像素位置，并同步礼物空窗期隐去状态
         if (renderTarget && renderTarget.classList.contains('dy-live-open')) {
+            const origGiftBanner = document.getElementById('live-gift-combo-banner');
+            const clonedGiftBanner = clonedDoc.getElementById('live-gift-combo-banner');
+            if (origGiftBanner && clonedGiftBanner && (origGiftBanner.dataset.inEmptyGap === 'true' || origGiftBanner.classList.contains('is-in-empty-gap'))) {
+                clonedGiftBanner.style.setProperty('display', 'none', 'important');
+                clonedGiftBanner.style.setProperty('opacity', '0', 'important');
+                clonedGiftBanner.style.setProperty('visibility', 'hidden', 'important');
+            }
             const origStage = document.getElementById('live-floating-dm-stage');
             const clonedStage = clonedDoc.getElementById('live-floating-dm-stage');
             if (origStage && clonedStage) {
@@ -7141,17 +9908,33 @@ window.switchRightTab = function (mode) {
                     cH.style.setProperty('right', 'auto', 'important');
                     cH.style.setProperty('left', Math.round(r.left - hRect.left) + 'px', 'important');
                     cH.style.setProperty('top', Math.round(r.top - hRect.top) + 'px', 'important');
+                    const boxW = Math.max(18, Math.round(r.width));
+                    const boxH = Math.max(18, Math.round(r.height));
+                    cH.style.setProperty('width', boxW + 'px', 'important');
+                    cH.style.setProperty('height', boxH + 'px', 'important');
                     cH.style.setProperty('opacity', cs.opacity || '0.9', 'important');
+                    const cSpr = cH.querySelector('img.live-cheer-sprite-img');
+                    if (cSpr) {
+                        cSpr.style.setProperty('width', Math.round(boxW * 1.26) + 'px', 'important');
+                        cSpr.style.setProperty('height', Math.round(boxH * 1.26) + 'px', 'important');
+                        cSpr.style.setProperty('max-width', 'none', 'important');
+                    }
                 });
+            }
+            const clonedGiftSprite = clonedDoc.querySelector('#live-gift-combo-banner img.live-gift-sprite-img');
+            if (clonedGiftSprite) {
+                clonedGiftSprite.style.setProperty('width', '25px', 'important');
+                clonedGiftSprite.style.setProperty('height', '25px', 'important');
             }
         }
         if (window.LAYA_APP_ASSETS) {
             clonedDoc.querySelectorAll('img[data-laya-asset]').forEach(img => {
                 const key = img.getAttribute('data-laya-asset');
-                if (isLightMode && window.LAYA_APP_ASSETS_LIGHT && window.LAYA_APP_ASSETS_LIGHT[key]) {
-                    img.src = window.LAYA_APP_ASSETS_LIGHT[key];
-                } else if (window.LAYA_APP_ASSETS[key]) {
-                    img.src = window.LAYA_APP_ASSETS[key];
+                const targetAssetSrc = (isLightMode && window.LAYA_APP_ASSETS_LIGHT && window.LAYA_APP_ASSETS_LIGHT[key])
+                    ? window.LAYA_APP_ASSETS_LIGHT[key]
+                    : window.LAYA_APP_ASSETS[key];
+                if (targetAssetSrc && img.getAttribute('src') !== targetAssetSrc) {
+                    img.src = targetAssetSrc;
                 }
             });
         }
@@ -7363,20 +10146,18 @@ window.switchRightTab = function (mode) {
             clonedFsPill.style.setProperty('transform', 'none', 'important');
         }
 
-        // 精确锁定顶部导航栏发光底衬 (.laya-app-nav-glow) 在各自文字正中心，彻底杜绝 html2canvas 百分比偏移
-        const origNavItems = document.querySelectorAll('#laya-app-nav-tabs .laya-app-nav-item');
+        // 克隆节点中隐藏 .laya-app-nav-glow（统一交由底层 drawTopNavActiveGlowOnCanvas 在绘制 UI 文字覆层之前先行铺底，彻底杜绝光效压在「直播」白色文字上方）
         const clonedNavItems = clonedDoc.querySelectorAll('#laya-app-nav-tabs .laya-app-nav-item');
-        origNavItems.forEach((origItem, idx) => {
-            const clonedItem = clonedNavItems[idx];
-            if (!clonedItem) return;
+        clonedNavItems.forEach((clonedItem) => {
             const clonedGlow = clonedItem.querySelector('.laya-app-nav-glow');
             if (clonedGlow) {
-                const iw = origItem.offsetWidth || 40;
-                const ih = origItem.offsetHeight || 24;
-                clonedGlow.style.setProperty('left', Math.round((iw - 48) / 2) + 'px', 'important');
-                clonedGlow.style.setProperty('top', Math.round((ih - 27) / 2 + 1) + 'px', 'important');
-                clonedGlow.style.setProperty('margin', '0', 'important');
-                clonedGlow.style.setProperty('transform', 'none', 'important');
+                clonedGlow.style.setProperty('visibility', 'hidden', 'important');
+                clonedGlow.style.setProperty('opacity', '0', 'important');
+            }
+            const clonedTxt = clonedItem.querySelector('.laya-app-nav-txt');
+            if (clonedTxt) {
+                clonedTxt.style.setProperty('position', 'relative', 'important');
+                clonedTxt.style.setProperty('z-index', '3', 'important');
             }
         });
         const origCmtList = document.getElementById('dy-comment-list');
@@ -7384,6 +10165,22 @@ window.switchRightTab = function (mode) {
         if (origCmtList && clonedCmtInner && origCmtList.scrollTop > 0) {
             clonedCmtInner.style.transform = `translateY(-${origCmtList.scrollTop}px)`;
         }
+
+        // 同步状态栏真实软件通知 SVG 矢量颜色与尺寸到克隆节点，确保 html2canvas 截图与 MP4 导出 100% 锐利无缺失
+        const sbIconColor = isLightMode ? '#161823' : 'rgba(255, 255, 255, 0.94)';
+        clonedDoc.querySelectorAll('#dy-sb-notifs svg, #m-sb-notifs svg, #dyl-sb-notifs svg').forEach(svg => {
+            svg.style.setProperty('color', sbIconColor, 'important');
+            svg.style.setProperty('width', '11.5px', 'important');
+            svg.style.setProperty('height', '11.5px', 'important');
+            svg.style.setProperty('display', 'inline-block', 'important');
+            svg.style.setProperty('vertical-align', 'middle', 'important');
+        });
+        clonedDoc.querySelectorAll('.dy-sb-notif-custom-img').forEach(img => {
+            img.style.setProperty('width', '12px', 'important');
+            img.style.setProperty('height', '12px', 'important');
+            img.style.setProperty('object-fit', 'contain', 'important');
+            img.style.setProperty('display', 'inline-block', 'important');
+        });
 
         // 同步波浪线 Canvas 内容到克隆节点
         const origWave = document.getElementById('waveform-canvas');
@@ -7405,22 +10202,27 @@ window.switchRightTab = function (mode) {
                 barEl.style.setProperty('background-image', 'none', 'important');
             }
         });
+        } catch (cloneSyncErr) {
+            console.warn('injectRealLogosToClonedDoc warning:', cloneSyncErr);
+        }
     }
 
     // 使用原生 Canvas 2D 线性渐变绘制顶/底部蒙层（自动适配夜间深色与日间浅色模式）
     function drawSeamlessHudGradients(targetCtx, outW, outH) {
         if (!renderTarget || !targetCtx) return;
         const targetRect = renderTarget.getBoundingClientRect();
-        if (!targetRect.height) return;
+        const baseTargetH = renderTarget.offsetHeight || targetRect.height;
+        if (!baseTargetH) return;
         const isLightMode = renderTarget.classList.contains('theme-light');
         const rgbBase = isLightMode ? '255, 255, 255' : '0, 0, 0';
 
         const topBar = document.getElementById('web-player-top');
         if (topBar && topBar.offsetWidth > 0 && topBar.offsetHeight > 0) {
-            const topH = Math.round((topBar.offsetHeight / targetRect.height) * outH * 1.15);
+            const topH = Math.round((topBar.offsetHeight / baseTargetH) * outH * 1.18);
             const gTop = targetCtx.createLinearGradient(0, 0, 0, topH);
-            gTop.addColorStop(0, `rgba(${rgbBase}, ${isLightMode ? '0.92' : '0.86'})`);
-            gTop.addColorStop(0.5, `rgba(${rgbBase}, ${isLightMode ? '0.52' : '0.42'})`);
+            gTop.addColorStop(0, `rgba(${rgbBase}, ${isLightMode ? '0.94' : '1.0'})`);
+            gTop.addColorStop(0.14, `rgba(${rgbBase}, ${isLightMode ? '0.88' : '0.90'})`);
+            gTop.addColorStop(0.55, `rgba(${rgbBase}, ${isLightMode ? '0.52' : '0.44'})`);
             gTop.addColorStop(0.82, `rgba(${rgbBase}, 0.08)`);
             gTop.addColorStop(1, `rgba(${rgbBase}, 0)`);
             targetCtx.save();
@@ -7434,7 +10236,7 @@ window.switchRightTab = function (mode) {
             const botBar = document.getElementById(id);
             if (botBar && botBar.offsetWidth > 0 && botBar.offsetHeight > 0) {
                 const isDyl = (id === 'dyl-wrap-bottom');
-                const botH = Math.round((botBar.offsetHeight / targetRect.height) * outH * 1.2);
+                const botH = Math.round((botBar.offsetHeight / baseTargetH) * outH * 1.2);
                 const gBot = targetCtx.createLinearGradient(0, outH, 0, outH - botH);
                 gBot.addColorStop(0, `rgba(${rgbBase}, ${isLightMode ? '0.92' : (isDyl ? '0.72' : '0.90')})`);
                 gBot.addColorStop(0.5, `rgba(${rgbBase}, ${isLightMode ? '0.55' : (isDyl ? '0.25' : '0.44')})`);
@@ -7449,6 +10251,66 @@ window.switchRightTab = function (mode) {
         }
     }
 
+    // ★ 预加载顶部导航栏「直播/推薦」选中态粉黄极光贴图 (top_glow)，并在导出截图/视频画布上原生 1:1 补绘，杜绝 html2canvas 裁切或白字遮挡导致顶部光效变淡
+    let preloadedTopGlowImg = null;
+    if (window.LAYA_APP_ASSETS && window.LAYA_APP_ASSETS.top_glow) {
+        preloadedTopGlowImg = new Image();
+        preloadedTopGlowImg.src = window.LAYA_APP_ASSETS.top_glow;
+    }
+    function drawTopNavActiveGlowOnCanvas(targetCtx, targetRect, scaleX, scaleY) {
+        if (!targetCtx || !renderTarget || !targetRect) return;
+        const topNavWrap = document.getElementById('laya-app-wrap-top-nav');
+        if (!topNavWrap || topNavWrap.offsetWidth <= 0 || topNavWrap.offsetHeight <= 0) return;
+        const csWrap = window.getComputedStyle(topNavWrap);
+        if (csWrap.display === 'none' || csWrap.visibility === 'hidden' || parseFloat(csWrap.opacity || '1') <= 0.01) return;
+
+        const activeNavItem = document.querySelector('#laya-app-nav-tabs .laya-app-nav-item.active');
+        if (!activeNavItem) return;
+        const glowEl = activeNavItem.querySelector('.laya-app-nav-glow');
+        const imgSource = (preloadedTopGlowImg && preloadedTopGlowImg.complete && preloadedTopGlowImg.naturalWidth > 0)
+            ? preloadedTopGlowImg
+            : (glowEl && glowEl.complete && glowEl.naturalWidth > 0 ? glowEl : null);
+        if (!imgSource) return;
+
+        const itemRect = activeNavItem.getBoundingClientRect();
+        if (itemRect.width <= 0 || itemRect.height <= 0) return;
+        const glowRect = (glowEl && glowEl.getBoundingClientRect().width > 0)
+            ? glowEl.getBoundingClientRect()
+            : null;
+
+        const gw = (glowRect ? glowRect.width : 48) * scaleX;
+        const gh = (glowRect ? glowRect.height : 27) * scaleY;
+        const gx = glowRect
+            ? (glowRect.left - targetRect.left) * scaleX
+            : ((itemRect.left + itemRect.width * 0.5 - 24) - targetRect.left) * scaleX;
+        const gy = glowRect
+            ? (glowRect.top - targetRect.top) * scaleY
+            : ((itemRect.top + itemRect.height * 0.5 - 12) - targetRect.top) * scaleY;
+
+        targetCtx.save();
+        targetCtx.globalAlpha = 0.64;
+        targetCtx.drawImage(imgSource, Math.round(gx), Math.round(gy), Math.round(gw), Math.round(gh));
+        targetCtx.restore();
+    }
+
+    // ★ 导出前自动收起画面上正在编辑的输入框与悬浮框，确保导出的截图和视频 100% 纯净无编辑虚线框
+    function prepareCleanStageBeforeExport() {
+        document.querySelectorAll('#render-target .live-inline-edit-input').forEach(inp => {
+            try { inp.blur(); } catch (_e) {}
+        });
+        document.querySelectorAll('#render-target .live-row-inline-editor .live-ed-btn.save').forEach(btn => {
+            try { btn.click(); } catch (_e) {}
+        });
+        const botSec = document.querySelector('#laya-live-room-overlay .live-bottom-section');
+        if (botSec) {
+            botSec.classList.remove('is-touching-dm-zone', 'is-zoom-editing');
+        }
+        const scrollBox = document.getElementById('live-chat-scroll-box');
+        if (scrollBox) {
+            scrollBox.classList.remove('is-resizing-dm');
+        }
+    }
+
     /* ==========================================================================
        10. 超高清截图导出 (1080P/2K 级清晰度、无任何上下白边、无圆角、支持暂停帧直出)
        ========================================================================== */
@@ -7460,6 +10322,10 @@ window.switchRightTab = function (mode) {
             btnSaveImg.textContent = '⏳ 正在合成超清截图...';
             btnSaveImg.disabled = true;
             window.showToast('📸 正在抓取当前画面帧并生成无白边超高清截图...');
+            prepareCleanStageBeforeExport();
+            if (typeof window.suspendStageMagnifierForExport === 'function') {
+                window.suspendStageMagnifierForExport();
+            }
 
             try {
                 const mediaWrapEl = document.getElementById('player-media-wrap');
@@ -7500,9 +10366,9 @@ window.switchRightTab = function (mode) {
                 ctx.fillStyle = isLightExport ? '#f5f6fa' : '#000000';
                 ctx.fillRect(0, 0, outW, outH);
 
-                // 2. 计算取景框在输出画布中的精确坐标与裁剪参数
+                // 2. 计算取景框在输出画布中的精确坐标与裁剪参数（直播间内同样完整保留 16:9 横屏框 port-land-box 构图）
                 const isLiveOpenImg = renderTarget.classList.contains('dy-live-open');
-                const isSpecialSubBox = !isLiveOpenImg && (renderTarget.classList.contains('port-land-box') || renderTarget.classList.contains('land-port-box') || renderTarget.classList.contains('dy-comment-open'));
+                const isSpecialSubBox = renderTarget.classList.contains('port-land-box') || renderTarget.classList.contains('land-port-box') || (!isLiveOpenImg && renderTarget.classList.contains('dy-comment-open'));
                 const mwRect = (isSpecialSubBox && mediaWrapEl && mediaWrapEl.clientWidth > 0 && mediaWrapEl.clientHeight > 0)
                     ? mediaWrapEl.getBoundingClientRect()
                     : targetRect;
@@ -7515,15 +10381,52 @@ window.switchRightTab = function (mode) {
                     }
                     : { x: 0, y: 0, w: outW, h: outH };
 
-                const cropRect = window.getPlayerCropRect
+                const measureImgRelBox = (el) => {
+                    if (!el) return null;
+                    const r = el.getBoundingClientRect();
+                    if (r.width === 0 || r.height === 0) return null;
+                    return {
+                        x: (r.left - targetRect.left) * scaleFactor,
+                        y: (r.top - targetRect.top) * scaleFactor,
+                        w: r.width * scaleFactor,
+                        h: r.height * scaleFactor
+                    };
+                };
+
+                if (isLiveOpenImg) {
+                    if (typeof window.__captureLiveExportInitialState === 'function') {
+                        window.__captureLiveExportInitialState();
+                    }
+                    window.__liveExportLayout = {
+                        chatBox: measureImgRelBox(document.getElementById('live-chat-list')),
+                        joinBox: measureImgRelBox(document.getElementById('live-join-ticker-row')),
+                        scrollBox: measureImgRelBox(document.getElementById('live-chat-scroll-box')),
+                        giftBox: measureImgRelBox(document.querySelector('.live-gift-combo-slot') || document.getElementById('live-gift-combo-banner')),
+                        botBarBox: measureImgRelBox(document.querySelector('.live-bottom-bar')),
+                        sysNoticeBox: measureImgRelBox(document.getElementById('live-sys-notice')),
+                        welcomeBox: measureImgRelBox(document.getElementById('live-room-welcome')),
+                        redDotBox: measureImgRelBox(document.getElementById('live-red-breath-dot') || document.getElementById('live-pulse-dot') || document.querySelector('#live-left-live-pill .live-red-dot')),
+                        brandViewportBox: measureImgRelBox(document.getElementById('live-brand-ticker-viewport') || document.getElementById('live-laya-brand-txt'))
+                    };
+                }
+
+                const rawCropRectImg = window.getPlayerCropRect
                     ? window.getPlayerCropRect(mediaBox.w, mediaBox.h)
                     : { renderW: mediaBox.w + 12, renderH: mediaBox.h + 12, offX: -6, offY: -6 };
+                const cropRect = {
+                    offX: Math.round(rawCropRectImg.offX || 0),
+                    offY: Math.round(rawCropRectImg.offY || 0),
+                    renderW: Math.max(2, Math.round(rawCropRectImg.renderW || mediaBox.w)),
+                    renderH: Math.max(2, Math.round(rawCropRectImg.renderH || mediaBox.h))
+                };
 
                 // 3. 直接在底层画布绘制当前视频暂停帧/播放帧 或 底层图片
                 let directMediaDrawn = false;
                 if (isVidMode && previewVideo.readyState >= 2 && previewVideo.videoWidth > 0) {
                     try {
                         ctx.save();
+                        ctx.imageSmoothingEnabled = true;
+                        ctx.imageSmoothingQuality = 'high';
                         if (mediaWrapEl && mediaWrapEl.style.filter) {
                             ctx.filter = mediaWrapEl.style.filter;
                         }
@@ -7551,6 +10454,8 @@ window.switchRightTab = function (mode) {
                         testCanvas.toDataURL('image/png');
 
                         ctx.save();
+                        ctx.imageSmoothingEnabled = true;
+                        ctx.imageSmoothingQuality = 'high';
                         if (mediaWrapEl && mediaWrapEl.style.filter) {
                             ctx.filter = mediaWrapEl.style.filter;
                         }
@@ -7571,6 +10476,14 @@ window.switchRightTab = function (mode) {
                     }
                 }
 
+                if (!isLightExport && directMediaDrawn) {
+                    ctx.save();
+                    ctx.strokeStyle = '#000000';
+                    ctx.lineWidth = Math.max(4, Math.round(2 * scaleFactor));
+                    ctx.strokeRect(mediaBox.x, mediaBox.y, mediaBox.w, mediaBox.h);
+                    ctx.restore();
+                }
+
                 // 4. 渲染透明 UI 覆层（通过 ignoreElements 跳过媒体层克隆，且强制移除容器黑色背景，绝不遮挡底层画面）
                 const uiCanvas = await html2canvas(renderTarget, {
                     scale: scaleFactor,
@@ -7578,6 +10491,12 @@ window.switchRightTab = function (mode) {
                     allowTaint: false,
                     backgroundColor: directMediaDrawn ? null : '#000000',
                     ignoreElements: (el) => {
+                        if (el.id === 'live-dm-onstage-toolbar' || el.id === 'dy-cmt-font-quick-bar' || (el.classList && (el.classList.contains('live-dm-edit-toolbar') || el.classList.contains('dy-cmt-font-quick-bar') || el.classList.contains('dy-cmt-stage-QuickTools')))) {
+                            return true;
+                        }
+                        if (isLiveOpenImg && (el.id === 'live-floating-dm-stage' || el.id === 'live-floating-hearts')) {
+                            return true;
+                        }
                         if (directMediaDrawn && (el.id === 'player-media-wrap' || el.id === 'preview-video' || el.id === 'preview-img')) {
                             return true;
                         }
@@ -7606,6 +10525,16 @@ window.switchRightTab = function (mode) {
                             clonedMediaWrap.style.setProperty('display', 'none', 'important');
                             clonedMediaWrap.style.setProperty('background', 'transparent', 'important');
                             clonedMediaWrap.style.setProperty('background-color', 'transparent', 'important');
+                        }
+
+                        if (isLiveOpenImg) {
+                            ['live-gift-combo-banner', 'live-sys-notice', 'live-room-welcome', 'live-chat-list', 'live-join-ticker-row', 'live-red-breath-dot', 'live-pulse-dot', 'live-laya-brand-txt'].forEach(lid => {
+                                const lEl = clonedDoc.getElementById(lid);
+                                if (lEl) lEl.style.visibility = 'hidden';
+                            });
+                            clonedDoc.querySelectorAll('#live-left-live-pill .live-red-dot').forEach(dotEl => {
+                                dotEl.style.visibility = 'hidden';
+                            });
                         }
 
                         if (!directMediaDrawn) {
@@ -7643,9 +10572,18 @@ window.switchRightTab = function (mode) {
                     }
                 });
 
-                // 5. 先用原生 Canvas 2D 绘制无缝顶/底渐变蒙层，再叠加透明 UI 覆层（100% 消除 html2canvas 渐变边界黑线与白边）
+                // 5. 先用原生 Canvas 2D 绘制无缝顶/底渐变蒙层与底层顶部导航光效，再在最上层叠加纯白导航文字 UI 覆层（确保光效永远在「直播」文字下面）
                 drawSeamlessHudGradients(ctx, outW, outH);
-                ctx.drawImage(uiCanvas, -4, -6, outW + 8, outH + 12);
+                drawTopNavActiveGlowOnCanvas(ctx, targetRect, scaleFactor, scaleFactor);
+                ctx.drawImage(uiCanvas, 0, 0, outW, outH);
+
+                // 5.2 若处于直播间模式，使用与视频导出完全一致的 Canvas 渲染管线绘制礼物弹窗、欢迎语、弹幕列表与飘心，确保截图与视频导出 100% 视觉同源
+                if (isLiveOpenImg && typeof window.__drawLiveRoomDynamicCanvas === 'function') {
+                    const activeExportFontImg = (typeof getActiveOsFontStack === 'function')
+                        ? getActiveOsFontStack()
+                        : '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Source Han Sans SC", "Noto Sans SC", sans-serif';
+                    window.__drawLiveRoomDynamicCanvas(ctx, outW, outH, scaleFactor, scaleFactor, 0, activeExportFontImg);
+                }
 
                 // 使用 Blob URL 下载，避免超高清大图突破浏览器 base64 长度限制并确保后续视频录制流畅
                 await new Promise((resolve) => {
@@ -7657,7 +10595,7 @@ window.switchRightTab = function (mode) {
                         const blobUrl = URL.createObjectURL(blob);
                         const link = document.createElement('a');
                         link.style.display = 'none';
-                        link.download = `Laya_Screenshot_${Date.now()}.png`;
+                        link.download = `SuSu_Screenshot_${Date.now()}.png`;
                         link.href = blobUrl;
                         document.body.appendChild(link);
                         link.click();
@@ -7676,6 +10614,12 @@ window.switchRightTab = function (mode) {
                 console.error(err);
                 window.showToast('❌ 截图导出失败，请重试');
             } finally {
+                if (typeof window.__restoreLiveExportAfterDone === 'function') {
+                    window.__restoreLiveExportAfterDone();
+                }
+                if (typeof window.restoreStageMagnifierAfterExport === 'function') {
+                    window.restoreStageMagnifierAfterExport();
+                }
                 btnSaveImg.textContent = origBtnTxt;
                 btnSaveImg.disabled = false;
             }
@@ -7708,8 +10652,10 @@ window.switchRightTab = function (mode) {
                 return;
             }
 
+            prepareCleanStageBeforeExport();
+
             // 计算录制起点与时长：
-            // 严格限制导出时长不超过源视频有效区间（防止 3 秒视频循环录制成 5~10 秒或帧率错乱变慢）
+            // 100% 严格按照用户在底部时间轴「✂️ 导出区间 (共 XX.Xs)」与顶部录制秒数框选定的秒数导出
             const vidTotalDur = (previewVideo.duration && isFinite(previewVideo.duration) && previewVideo.duration > 0)
                 ? previewVideo.duration
                 : (window.PlayerEngine.videoDuration || 10);
@@ -7724,46 +10670,47 @@ window.switchRightTab = function (mode) {
                     : (parseFloat(selRecSecEl.value) || 5);
             }
 
-            let exportStartSec = Math.max(0, Math.min(trimRange.start || 0, Math.max(0, vidTotalDur - 0.5)));
-            let recordSeconds = trimRange.duration;
+            let exportStartSec = Math.max(0, Math.min(trimRange.start || 0, Math.max(0, vidTotalDur - 0.2)));
+            let sourceClipSpan = trimRange.duration;
 
             if (window.PlayerEngine.userHasTrimmed) {
-                exportStartSec = Math.max(0, Math.min(trimRange.start || 0, Math.max(0, vidTotalDur - 0.5)));
-                recordSeconds = Math.max(0.5, Math.min(trimRange.duration, vidTotalDur - exportStartSec));
+                exportStartSec = Math.max(0, Math.min(trimRange.start || 0, Math.max(0, vidTotalDur - 0.2)));
+                sourceClipSpan = Math.max(0.5, Math.min(trimRange.duration, vidTotalDur - exportStartSec));
             } else {
-                const curPos = previewVideo.currentTime || 0;
-                if (vidTotalDur <= 15 && curPos < 0.8) {
-                    exportStartSec = 0;
-                    recordSeconds = vidTotalDur;
+                // ★ 默认始终从时间轴导出区间起点 (00:00.0) 开始完整录制，绝不因预览播放头走到半路而漏掉前半段视频
+                exportStartSec = Math.max(0, Math.min(trimRange.start || 0, Math.max(0, vidTotalDur - 0.2)));
+                if (vidTotalDur <= 60 || dropdownSec >= vidTotalDur) {
+                    sourceClipSpan = Math.max(0.5, vidTotalDur - exportStartSec);
                 } else {
-                    recordSeconds = Math.min(dropdownSec, vidTotalDur);
-                    if (curPos >= vidTotalDur - 0.8) {
-                        exportStartSec = 0;
-                    } else if (curPos + recordSeconds > vidTotalDur) {
-                        exportStartSec = Math.max(0, vidTotalDur - recordSeconds);
-                    } else {
-                        exportStartSec = curPos;
-                    }
+                    sourceClipSpan = Math.min(dropdownSec, Math.max(0.5, vidTotalDur - exportStartSec));
                 }
             }
-            // ★ 绝不超出源视频剩余时长（3秒视频严格只导出3秒）
-            recordSeconds = Math.min(recordSeconds, Math.max(0.5, vidTotalDur - exportStartSec));
-            recordSeconds = Math.max(0.5, Number(recordSeconds.toFixed(2)));
+            // 与界面显示的「(共 XX.Xs)」保持完全一致的 0.1s 精度（例如显示 13.6s 则导出严格为 13.6s）
+            sourceClipSpan = Math.min(sourceClipSpan, Math.max(0.5, vidTotalDur - exportStartSec));
+            sourceClipSpan = Math.max(0.5, Math.round(sourceClipSpan * 10) / 10);
 
             const origPlaybackRate = previewVideo.playbackRate || 1.0;
+            const exportSpeedRate = Math.max(0.25, Math.min(4.0, origPlaybackRate));
+            // 结合用户设定的倍速计算实际导出的成片时长（例如 13.6s 片段在 1.0x 原速下严格导出 13.6s）
+            const recordSeconds = Math.max(0.5, Number((sourceClipSpan / exportSpeedRate).toFixed(2)));
             const origLoopState = previewVideo.loop;
+            const origMutedState = (window.PlayerEngine && typeof window.PlayerEngine.isUserMuted === 'function')
+                ? window.PlayerEngine.isUserMuted()
+                : !!previewVideo.muted;
+            const exportVolumeGain = (window.PlayerEngine && typeof window.PlayerEngine.getVolume === 'function')
+                ? window.PlayerEngine.getVolume()
+                : (typeof previewVideo.volume === 'number' ? previewVideo.volume : 1.0);
+            const origPausedState = !!(previewVideo.paused || (window.PlayerEngine && window.PlayerEngine._stoppedAtClipEnd));
 
             origVidBtnText = '🎥 录屏导出视频';
             btnSaveVid.textContent = `⏳ 正在构建 1080P 手机硬解覆层...`;
             window.__isExportRecording = true;
 
-            // 在 html2canvas 构建 UI 覆层期间，暂停视频并锁定在裁剪起点，同时关闭 loop 防止 3 秒视频重播
+            // 在 html2canvas 构建 UI 覆层期间，暂停视频并锁定在裁剪起点，同时严格尊重用户的静音/原声开关与右侧音量条大小
             previewVideo.loop = false;
-            previewVideo.muted = false;
-            previewVideo.volume = 1.0;
-            const jyMuteBtn = document.getElementById('jy-btn-mute');
-            if (jyMuteBtn) jyMuteBtn.textContent = '🔊';
-            if (window._audioCtx && window._audioCtx.state === 'suspended') {
+            previewVideo.muted = origMutedState;
+            previewVideo.volume = origMutedState ? 0 : exportVolumeGain;
+            if (!origMutedState && window._audioCtx && window._audioCtx.state === 'suspended') {
                 window._audioCtx.resume().catch(() => {});
             }
             try {
@@ -7781,11 +10728,14 @@ window.switchRightTab = function (mode) {
                 const isLand = renderTarget.classList.contains('mode-mobile-land');
                 const isDyLand = renderTarget.classList.contains('mode-dy-land');
 
-                // ★ 竖屏分辨率严格控制在 1080x1920，横屏 1920x1080（偶数对齐，全手机硬解友好）
-                let outW = 1920, outH = 1080;
+                // ★ 支持 1080p 与 720p 导出分辨率（默认超清 1080p：横屏 1920x1080 / 竖屏 1080x1920；若用户切换为 720P 画质档位则为 1280x720 / 720x1280），编码分辨率与画布分辨率 100% 严格一致，绝不额外降采样
+                const botResTxt = (document.getElementById('disp-bot-res')?.textContent || '') + ' ' + (document.getElementById('m-disp-res-badge')?.textContent || '');
+                const prefer720p = /720P/i.test(botResTxt) && !isPort;
+                let outW = prefer720p ? 1280 : 1920;
+                let outH = prefer720p ? 720 : 1080;
                 if (isPort) {
-                    outW = 1080;
-                    outH = 1920;
+                    outW = prefer720p ? 720 : 1080;
+                    outH = prefer720p ? 1280 : 1920;
                 }
                 offCanvas.width = outW;
                 offCanvas.height = outH;
@@ -7797,9 +10747,15 @@ window.switchRightTab = function (mode) {
                     window.PlayerEngine.updatePlayStateUI(true);
                 }
 
+                if (typeof window.suspendStageMagnifierForExport === 'function') {
+                    window.suspendStageMagnifierForExport();
+                }
+
                 const targetRect = renderTarget.getBoundingClientRect();
-                const scaleRatioX = outW / targetRect.width;
-                const scaleRatioY = outH / targetRect.height;
+                const baseRectW = targetRect.width || (isPort ? 366 : 1040);
+                const baseRectH = targetRect.height || (isPort ? 650 : 585);
+                const scaleRatioX = outW / baseRectW;
+                const scaleRatioY = outH / baseRectH;
 
                 const measureRelBox = (el) => {
                     if (!el) return null;
@@ -7814,11 +10770,23 @@ window.switchRightTab = function (mode) {
                 };
 
                 const isLiveOpenVid = renderTarget.classList.contains('dy-live-open');
-                const isSpecialSubBox = !isLiveOpenVid && (renderTarget.classList.contains('port-land-box') || renderTarget.classList.contains('land-port-box') || renderTarget.classList.contains('dy-comment-open'));
+                // ★ 修复：直播间模式下同样完整保留 16:9 横屏取景框 (port-land-box) 与 9:16 竖屏框，确保网页预览与导出视频 1:1 完全一致！
+                const isSpecialSubBox = renderTarget.classList.contains('port-land-box') || renderTarget.classList.contains('land-port-box') || (!isLiveOpenVid && renderTarget.classList.contains('dy-comment-open'));
                 const mediaWrapEl = document.getElementById('player-media-wrap');
-                const mediaWrapBox = isSpecialSubBox
+                const rawMediaWrapBox = isSpecialSubBox
                     ? (measureRelBox(mediaWrapEl) || { x: 0, y: 0, w: outW, h: outH })
                     : { x: 0, y: 0, w: outW, h: outH };
+                // ★ 像素级整数对齐：彻底消除 Canvas drawImage 半像素双线性插值导致的视频画面发虚模糊
+                const mediaWrapBox = {
+                    x: Math.round(rawMediaWrapBox.x),
+                    y: Math.round(rawMediaWrapBox.y),
+                    w: Math.max(2, Math.round(rawMediaWrapBox.w)),
+                    h: Math.max(2, Math.round(rawMediaWrapBox.h))
+                };
+
+                if (isLiveOpenVid && typeof window.__captureLiveExportInitialState === 'function') {
+                    window.__captureLiveExportInitialState();
+                }
 
                 const pcBarBox = measureRelBox(document.getElementById('progress-click-bar'));
                 const pcTimeBox = measureRelBox(document.getElementById('disp-time'));
@@ -7828,6 +10796,26 @@ window.switchRightTab = function (mode) {
                 const dylBarBox = measureRelBox(document.querySelector('.dyl-progress-track'));
                 const dylTimeBox = measureRelBox(document.getElementById('dyl-wrap-time'));
                 const dylSubBox = measureRelBox(document.getElementById('dyl-wrap-subtitle'));
+                const liveChatListBox = isLiveOpenVid ? measureRelBox(document.getElementById('live-chat-list')) : null;
+                const liveJoinTickerBox = isLiveOpenVid ? measureRelBox(document.getElementById('live-join-ticker-row')) : null;
+                const liveScrollBoxRect = isLiveOpenVid ? measureRelBox(document.getElementById('live-chat-scroll-box')) : null;
+                const liveGiftSlotBox = isLiveOpenVid ? measureRelBox(document.querySelector('.live-gift-combo-slot') || document.getElementById('live-gift-combo-banner')) : null;
+                const liveBotBarBox = isLiveOpenVid ? measureRelBox(document.querySelector('.live-bottom-bar')) : null;
+                const liveSysNoticeBox = isLiveOpenVid ? measureRelBox(document.getElementById('live-sys-notice')) : null;
+                const liveRoomWelcomeBox = isLiveOpenVid ? measureRelBox(document.getElementById('live-room-welcome')) : null;
+                const liveRedDotBox = isLiveOpenVid ? measureRelBox(document.getElementById('live-red-breath-dot') || document.getElementById('live-pulse-dot') || document.querySelector('#live-left-live-pill .live-red-dot')) : null;
+                const liveBrandViewportBox = isLiveOpenVid ? measureRelBox(document.getElementById('live-brand-ticker-viewport') || document.getElementById('live-laya-brand-txt')) : null;
+                window.__liveExportLayout = isLiveOpenVid ? {
+                    chatBox: liveChatListBox,
+                    joinBox: liveJoinTickerBox,
+                    scrollBox: liveScrollBoxRect,
+                    giftBox: liveGiftSlotBox,
+                    botBarBox: liveBotBarBox,
+                    sysNoticeBox: liveSysNoticeBox,
+                    welcomeBox: liveRoomWelcomeBox,
+                    redDotBox: liveRedDotBox,
+                    brandViewportBox: liveBrandViewportBox
+                } : null;
 
                 // 抓取静态透明 UI 覆层（通过 ignoreElements 完全跳过媒体与弹幕节点，并强制移除容器黑色背景）
                 const uiSnapshotCanvas = await html2canvas(renderTarget, {
@@ -7836,6 +10824,9 @@ window.switchRightTab = function (mode) {
                     useCORS: true,
                     allowTaint: false,
                     ignoreElements: (el) => {
+                        if (el.id === 'live-dm-onstage-toolbar' || el.id === 'dy-cmt-font-quick-bar' || (el.classList && (el.classList.contains('live-dm-edit-toolbar') || el.classList.contains('dy-cmt-font-quick-bar') || el.classList.contains('dy-cmt-stage-QuickTools')))) {
+                            return true;
+                        }
                         return el.id === 'player-media-wrap' || el.id === 'preview-video' || el.id === 'preview-img' || el.id === 'danmaku-container' || el.id === 'live-floating-dm-stage' || el.id === 'live-floating-hearts';
                     },
                     onclone: (clonedDoc) => {
@@ -7866,6 +10857,16 @@ window.switchRightTab = function (mode) {
                             const el = clonedDoc.getElementById(id);
                             if (el) el.style.visibility = 'hidden';
                         });
+                        // 若处于直播间模式导出视频，隐藏静态快照中的礼物横幅、防诈提示、欢迎语、评论列表、进场条、顶部动态轮播字与 LIVE 呼吸红点，统一由 CFR 动态画布无缝流式绘制
+                        if (isLiveOpenVid) {
+                            ['live-gift-combo-banner', 'live-sys-notice', 'live-room-welcome', 'live-chat-list', 'live-join-ticker-row', 'live-red-breath-dot', 'live-pulse-dot', 'live-laya-brand-txt'].forEach(lid => {
+                                const lEl = clonedDoc.getElementById(lid);
+                                if (lEl) lEl.style.visibility = 'hidden';
+                            });
+                            clonedDoc.querySelectorAll('#live-left-live-pill .live-red-dot').forEach(dotEl => {
+                                dotEl.style.visibility = 'hidden';
+                            });
+                        }
                         const mTrack = clonedDoc.querySelector('.m-progress-track');
                         if (mTrack) mTrack.style.visibility = 'hidden';
                         const dyTrack = clonedDoc.querySelector('.dy-tiny-progressbar');
@@ -7875,7 +10876,7 @@ window.switchRightTab = function (mode) {
                     }
                 });
 
-                // 预合成 1:1 尺寸的 UI 覆层画布
+                // 预合成 1:1 尺寸的 UI 覆层画布（严禁纵向非等比拉伸，确保画面文字与头像 100% 原比例无变形）
                 const uiOverlayCanvas = document.createElement('canvas');
                 uiOverlayCanvas.width = outW;
                 uiOverlayCanvas.height = outH;
@@ -7883,16 +10884,24 @@ window.switchRightTab = function (mode) {
                 uiOverlayCtx.imageSmoothingEnabled = true;
                 uiOverlayCtx.imageSmoothingQuality = 'high';
                 drawSeamlessHudGradients(uiOverlayCtx, outW, outH);
-                uiOverlayCtx.drawImage(uiSnapshotCanvas, -4, -6, outW + 8, outH + 12);
+                // ★ 先在底层绘制顶部导航选中态极光贴图 (top_glow)，再叠加纯白文字 UI 快照，确保录屏导出时光效永远在「直播」文字下面
+                drawTopNavActiveGlowOnCanvas(uiOverlayCtx, targetRect, scaleRatioX, scaleRatioY);
+                uiOverlayCtx.drawImage(uiSnapshotCanvas, 0, 0, outW, outH);
 
-                const cachedCropRect = window.getPlayerCropRect
+                const rawCachedCropRect = window.getPlayerCropRect
                     ? window.getPlayerCropRect(mediaWrapBox.w, mediaWrapBox.h)
                     : { renderW: mediaWrapBox.w + 12, renderH: mediaWrapBox.h + 12, offX: -6, offY: -6 };
+                const cachedCropRect = {
+                    offX: Math.round(rawCachedCropRect.offX || 0),
+                    offY: Math.round(rawCachedCropRect.offY || 0),
+                    renderW: Math.max(2, Math.round(rawCachedCropRect.renderW || mediaWrapBox.w)),
+                    renderH: Math.max(2, Math.round(rawCachedCropRect.renderH || mediaWrapBox.h))
+                };
                 const cachedFilter = (mediaWrapEl && mediaWrapEl.style.filter) ? mediaWrapEl.style.filter : '';
                 const dmContainerEl = document.getElementById('danmaku-container');
                 const dmSwitchEl = document.getElementById('sw-danmaku');
                 const isDmContainerVisible = !!(dmContainerEl && window.getComputedStyle(dmContainerEl).display !== 'none' && window.getComputedStyle(dmContainerEl).visibility !== 'hidden');
-                const showDanmaku = (dmSwitchEl ? dmSwitchEl.checked : true) || isDmContainerVisible;
+                const showDanmaku = !isLiveOpenVid && ((dmSwitchEl ? dmSwitchEl.checked : true) || isDmContainerVisible);
                 const showPcBot = !document.getElementById('sw-bottom-bar') || document.getElementById('sw-bottom-bar').checked;
                 const showMBot = !document.getElementById('sw-m-bottom-bar') || document.getElementById('sw-m-bottom-bar').checked;
                 const showDylBot = !document.getElementById('sw-dyl-bottom') || document.getElementById('sw-dyl-bottom').checked;
@@ -7909,6 +10918,17 @@ window.switchRightTab = function (mode) {
                 const activeExportFont = (typeof getActiveOsFontStack === 'function')
                     ? getActiveOsFontStack()
                     : '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Source Han Sans SC", "Noto Sans SC", sans-serif';
+
+                // ★ H.264 High Profile 恒定 30fps/60fps CFR 影院级近无损超清画质参数（V62 二次加固）：
+                //   - 首选硬件 quantizer 恒定超清模式升级至 1080p QP=14 / 720p QP=16，任何复杂枝叶纹理、快速晃动、转场与关键帧绝不出现一丝局部马赛克或涂抹感
+                //   - 若个别设备不支持 quantizer，则回退至 42Mbps (1080p) / 22Mbps (720p) 超高码率 VBR 动态码率，严禁使用硬件 constant CBR
+                const is1080pExport = (Math.max(outW, outH) >= 1080);
+                const TARGET_FPS = (window.__detectedSourceFps === 60) ? 60 : 30;
+                const TARGET_VIDEO_BITRATE = is1080pExport ? 42_000_000 : 22_000_000;
+                const TARGET_SW_BITRATE = is1080pExport ? 30_000_000 : 15_000_000;
+                const TARGET_QUANTIZER_QP = is1080pExport ? 14 : 16;
+                const TARGET_GOP_FRAMES = TARGET_FPS * 2;
+                const TARGET_AUDIO_BITRATE = 128_000;
 
                 const danmakuParticles = [];
                 if (liveDmDomNodes.length > 0) {
@@ -7947,7 +10967,7 @@ window.switchRightTab = function (mode) {
                         const durSec = Math.max(4, rawDurSec);
                         const pxPerFrame = (isFixedDm || lockedX || isDmPaused)
                             ? 0
-                            : ((outW + tw) / (durSec * 30));
+                            : ((outW + tw) / (durSec * TARGET_FPS));
 
                         danmakuParticles.push({
                             text: txt,
@@ -7981,36 +11001,44 @@ window.switchRightTab = function (mode) {
                                 : (isFixedDm ? ((outW * (dm.left || 20)) / 100) : ((outW * (0.08 + ((idx * 0.21) % 0.78))))),
                             tw: tw,
                             lockedX: lockedX,
-                            speed: (isFixedDm || lockedX || isDmPaused) ? 0 : ((outW + tw) / (durSec * 30))
+                            speed: (isFixedDm || lockedX || isDmPaused) ? 0 : ((outW + tw) / (durSec * TARGET_FPS))
                         });
                     });
+                }
+
+                if (typeof window.restoreStageMagnifierAfterExport === 'function') {
+                    window.restoreStageMagnifierAfterExport();
                 }
 
                 const baseStartSec = window.PlayerEngine.timeToSec(inStartTime.value);
                 const totalVideoSec = window.PlayerEngine.timeToSec(inTotalTime.value) || 1125;
                 const bufferPct = Math.min(100, Math.max(0, parseFloat(inBuffer.value) || 68)) / 100;
 
-                // ★ 恒定 30fps (CFR) 参数与手机硬解码率（4.5 Mbps H.264 Main/Baseline Profile 8-bit + AAC 128kbps）
-                const TARGET_FPS = 30;
-                const TARGET_VIDEO_BITRATE = 4_500_000;
-                const TARGET_AUDIO_BITRATE = 128_000;
-
-                previewVideo.playbackRate = 1.0;
-                previewVideo.defaultPlaybackRate = 1.0;
+                previewVideo.playbackRate = exportSpeedRate;
+                previewVideo.defaultPlaybackRate = exportSpeedRate;
 
                 if (Math.abs((previewVideo.currentTime || 0) - exportStartSec) > 0.05) {
                     try { previewVideo.currentTime = exportStartSec; } catch (e) {}
                 }
-                if (previewVideo.seeking || previewVideo.readyState < 2) {
+                if (previewVideo.seeking || previewVideo.readyState < 3) {
                     await new Promise(resolve => {
                         const onReady = () => {
-                            previewVideo.removeEventListener('seeked', onReady);
-                            previewVideo.removeEventListener('canplay', onReady);
-                            resolve();
+                            if (!previewVideo.seeking && previewVideo.readyState >= 3) {
+                                previewVideo.removeEventListener('seeked', onReady);
+                                previewVideo.removeEventListener('canplaythrough', onReady);
+                                previewVideo.removeEventListener('loadeddata', onReady);
+                                resolve();
+                            }
                         };
                         previewVideo.addEventListener('seeked', onReady);
-                        previewVideo.addEventListener('canplay', onReady);
-                        setTimeout(resolve, 350);
+                        previewVideo.addEventListener('canplaythrough', onReady);
+                        previewVideo.addEventListener('loadeddata', onReady);
+                        setTimeout(() => {
+                            previewVideo.removeEventListener('seeked', onReady);
+                            previewVideo.removeEventListener('canplaythrough', onReady);
+                            previewVideo.removeEventListener('loadeddata', onReady);
+                            resolve();
+                        }, 550);
                     });
                 }
 
@@ -8028,22 +11056,29 @@ window.switchRightTab = function (mode) {
                     ctx.fillStyle = isLightRecord ? '#f5f6fa' : '#000000';
                     ctx.fillRect(0, 0, outW, outH);
 
-                    // 1. 绘制底层超清视频画面
+                    // 1. 绘制底层超清视频画面（整数像素对齐 + 高阶插值，彻底消除亚像素采样柔糊）
                     if (previewVideo.readyState >= 2 || previewVideo.videoWidth > 0) {
                         ctx.save();
-                        if (cachedFilter) ctx.filter = cachedFilter;
+                        ctx.imageSmoothingEnabled = true;
+                        ctx.imageSmoothingQuality = 'high';
+                        if (cachedFilter && cachedFilter !== 'none') ctx.filter = cachedFilter;
                         if (isSpecialSubBox) {
                             ctx.beginPath();
-                            ctx.rect(mediaWrapBox.x, mediaWrapBox.y, mediaWrapBox.w, mediaWrapBox.h);
+                            ctx.rect(Math.round(mediaWrapBox.x), Math.round(mediaWrapBox.y), Math.round(mediaWrapBox.w), Math.round(mediaWrapBox.h));
                             ctx.clip();
                         }
                         ctx.drawImage(
                             previewVideo,
-                            mediaWrapBox.x + cachedCropRect.offX,
-                            mediaWrapBox.y + cachedCropRect.offY,
-                            cachedCropRect.renderW,
-                            cachedCropRect.renderH
+                            Math.round(mediaWrapBox.x + cachedCropRect.offX),
+                            Math.round(mediaWrapBox.y + cachedCropRect.offY),
+                            Math.round(cachedCropRect.renderW),
+                            Math.round(cachedCropRect.renderH)
                         );
+                        if (!isLightRecord) {
+                            ctx.strokeStyle = '#000000';
+                            ctx.lineWidth = Math.max(4, Math.round(2 * scaleRatioX));
+                            ctx.strokeRect(mediaWrapBox.x, mediaWrapBox.y, mediaWrapBox.w, mediaWrapBox.h);
+                        }
                         ctx.restore();
                     }
 
@@ -8133,11 +11168,17 @@ window.switchRightTab = function (mode) {
                         }
                     }
 
-                    // 4. 动态绘制进度条与时间码
+                    // 4. 动态绘制进度条与时间码（全模式统一遵循用户设定的虚拟超长总时长与起始时间区间一秒一秒走动，尾帧精准停在片段结束秒数）
                     const rawElapsed = forcedElapsedSec !== null ? forcedElapsedSec : ((nowStamp - recordStartStamp) / 1000);
-                    const elapsedSec = syncTimeChecked ? rawElapsed : 0;
+                    const snappedElapsed = (rawElapsed >= Math.max(0.1, (recordSeconds || 10) - 0.06))
+                        ? Math.round(recordSeconds || 10)
+                        : rawElapsed;
+                    const elapsedSec = syncTimeChecked ? snappedElapsed : 0;
                     const curSec = baseStartSec + elapsedSec;
-                    const curPct = Math.min(1, Math.max(0, curSec / totalVideoSec));
+                    const dispCurSecInt = Math.floor(curSec + 0.001);
+                    const effTotalVideoSec = Math.max(baseStartSec + Math.ceil(recordSeconds || 10), totalVideoSec);
+                    const curPct = Math.min(1, Math.max(0, curSec / effTotalVideoSec));
+                    const effBufferPct = Math.max(bufferPct, Math.min(1, curPct + 0.12));
 
                     ctx.save();
                     if (!isPort && !isLand && !isDyLand) {
@@ -8145,7 +11186,7 @@ window.switchRightTab = function (mode) {
                             ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.18)' : 'rgba(255,255,255,0.22)';
                             ctx.fillRect(pcBarBox.x, pcBarBox.y, pcBarBox.w, pcBarBox.h);
                             ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.32)' : 'rgba(255,255,255,0.42)';
-                            ctx.fillRect(pcBarBox.x, pcBarBox.y, pcBarBox.w * bufferPct, pcBarBox.h);
+                            ctx.fillRect(pcBarBox.x, pcBarBox.y, pcBarBox.w * effBufferPct, pcBarBox.h);
                             const fillW = pcBarBox.w * curPct;
                             ctx.fillStyle = '#1877F2';
                             ctx.fillRect(pcBarBox.x, pcBarBox.y, fillW, pcBarBox.h);
@@ -8155,7 +11196,7 @@ window.switchRightTab = function (mode) {
                             ctx.fill();
                         }
                         if (showPcBot && pcTimeBox) {
-                            const timeText = `${window.PlayerEngine.secToTime(Math.floor(curSec))} / ${window.PlayerEngine.secToTime(totalVideoSec)}`;
+                            const timeText = `${window.PlayerEngine.secToTime(dispCurSecInt)} / ${window.PlayerEngine.secToTime(effTotalVideoSec)}`;
                             ctx.font = `500 ${Math.round(11.5 * scaleRatioX)}px ${activeExportFont}`;
                             ctx.fillStyle = isLightRecord ? '#161823' : '#d0d4dc';
                             ctx.textBaseline = 'middle';
@@ -8166,7 +11207,7 @@ window.switchRightTab = function (mode) {
                             ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.20)' : 'rgba(255,255,255,0.28)';
                             ctx.fillRect(mBarBox.x, mBarBox.y, mBarBox.w, mBarBox.h);
                             ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.35)' : 'rgba(255,255,255,0.45)';
-                            ctx.fillRect(mBarBox.x, mBarBox.y, mBarBox.w * bufferPct, mBarBox.h);
+                            ctx.fillRect(mBarBox.x, mBarBox.y, mBarBox.w * effBufferPct, mBarBox.h);
                             const fillW = mBarBox.w * curPct;
                             ctx.fillStyle = isLightRecord ? '#7c3aed' : '#ffffff';
                             ctx.fillRect(mBarBox.x, mBarBox.y, fillW, mBarBox.h);
@@ -8180,22 +11221,17 @@ window.switchRightTab = function (mode) {
                             ctx.restore();
                         }
                         if (showMBot && mTimeBox) {
-                            const shortTime = `${window.PlayerEngine.secToShortTime(Math.floor(curSec))} / ${window.PlayerEngine.secToShortTime(totalVideoSec)}`;
+                            const shortTime = `${window.PlayerEngine.secToShortTime(dispCurSecInt)} / ${window.PlayerEngine.secToShortTime(effTotalVideoSec)}`;
                             ctx.font = `500 ${Math.round(12.5 * scaleRatioX)}px ${activeExportFont}`;
                             ctx.fillStyle = isLightRecord ? '#161823' : '#ffffff';
                             ctx.textBaseline = 'middle';
                             ctx.fillText(shortTime, mTimeBox.x, mTimeBox.y + mTimeBox.h / 2);
                         }
                     } else if (isDyLand) {
-                        const realVidDur = (previewVideo && previewVideo.duration && isFinite(previewVideo.duration) && previewVideo.duration > 0)
-                            ? previewVideo.duration
-                            : (recordSeconds || 10);
-                        const realVidCur = previewVideo ? (previewVideo.currentTime || 0) : rawElapsed;
-                        const realVidPct = Math.min(1, Math.max(0, realVidCur / realVidDur));
                         if (showDylBot && dylBarBox) {
                             ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.22)' : 'rgba(255,255,255,0.28)';
                             ctx.fillRect(dylBarBox.x, dylBarBox.y, dylBarBox.w, dylBarBox.h);
-                            const fillW = dylBarBox.w * realVidPct;
+                            const fillW = dylBarBox.w * curPct;
                             ctx.fillStyle = isLightRecord ? '#7c3aed' : '#ffffff';
                             ctx.fillRect(dylBarBox.x, dylBarBox.y, fillW, dylBarBox.h);
                             ctx.beginPath();
@@ -8204,23 +11240,24 @@ window.switchRightTab = function (mode) {
                             ctx.fill();
                         }
                         if (showDylBot && showDylTime && dylTimeBox) {
-                            const tLeft = window.PlayerEngine.secToMinSec(Math.floor(realVidCur), false);
-                            const tRight = window.PlayerEngine.secToMinSec(Math.floor(realVidDur), false);
+                            const tLeft = window.PlayerEngine.formatVirtualTimeForDyl
+                                ? window.PlayerEngine.formatVirtualTimeForDyl(dispCurSecInt, effTotalVideoSec)
+                                : window.PlayerEngine.secToTime(dispCurSecInt);
+                            const tRight = window.PlayerEngine.formatVirtualTimeForDyl
+                                ? window.PlayerEngine.formatVirtualTimeForDyl(effTotalVideoSec, effTotalVideoSec)
+                                : window.PlayerEngine.secToTime(effTotalVideoSec);
                             ctx.font = `600 ${Math.round(12 * scaleRatioX)}px ${activeExportFont}`;
                             ctx.fillStyle = isLightRecord ? '#161823' : 'rgba(255,255,255,0.92)';
                             ctx.textBaseline = 'middle';
                             ctx.fillText(`${tLeft} / ${tRight}`, dylTimeBox.x, dylTimeBox.y + dylTimeBox.h / 2);
                         }
                     } else if (isPort && dyBarBox && !isLiveOpenVid) {
-                        const realVidDur = (previewVideo && previewVideo.duration && isFinite(previewVideo.duration) && previewVideo.duration > 0)
-                            ? previewVideo.duration
-                            : (recordSeconds || 10);
-                        const realVidCur = previewVideo ? (previewVideo.currentTime || 0) : rawElapsed;
-                        const realVidPct = Math.min(1, Math.max(0, realVidCur / realVidDur));
                         const barH = Math.max(3.5 * scaleRatioY, dyBarBox.h);
-                        ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.18)' : 'rgba(255,255,255,0.50)';
+                        ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.18)' : 'rgba(255,255,255,0.32)';
                         ctx.fillRect(dyBarBox.x, dyBarBox.y, dyBarBox.w, barH);
-                        const fillW = dyBarBox.w * realVidPct;
+                        ctx.fillStyle = isLightRecord ? 'rgba(22,24,35,0.32)' : 'rgba(255,255,255,0.52)';
+                        ctx.fillRect(dyBarBox.x, dyBarBox.y, dyBarBox.w * effBufferPct, barH);
+                        const fillW = dyBarBox.w * curPct;
                         ctx.fillStyle = isLightRecord ? '#7c3aed' : '#ffffff';
                         ctx.fillRect(dyBarBox.x, dyBarBox.y, fillW, barH);
                         ctx.beginPath();
@@ -8240,45 +11277,108 @@ window.switchRightTab = function (mode) {
                 // =========================================================================
                 let webCodecsSupported = false;
                 let selectedVideoCodecConfig = null;
+                let useQuantizerEncodeMode = false;
                 let selectedAudioCodecConfig = null;
                 let decodedAudioBuffer = null;
 
                 if (window.Mp4Muxer && typeof window.VideoEncoder === 'function' && typeof window.VideoFrame === 'function') {
-                    // 严格选用手机 100% 硬件解码支持的 8-bit H.264 Main Profile / Baseline Profile (Level 4.0)
+                    // 显式指定 H.264 High Profile：1080p 优先用 'avc1.640033'，720p 优先用 'avc1.640028'，编码分辨率严格与画布导出分辨率 (outW x outH) 一致
+                    const primaryHighProfile = is1080pExport ? 'avc1.640033' : 'avc1.640028';
+                    const secondaryHighProfile = is1080pExport ? 'avc1.640028' : 'avc1.640033';
                     const h264Candidates = [
-                        'avc1.4d0028', // H.264 Main Profile Level 4.0 (首选手机硬解)
-                        'avc1.42e028', // H.264 Constrained Baseline Level 4.0
-                        'avc1.420028', // H.264 Baseline Level 4.0
-                        'avc1.4d4028'  // H.264 Main Profile (Constrained) Level 4.0
+                        primaryHighProfile,   // H.264 High Profile (1080p: avc1.640033 / 720p: avc1.640028)
+                        secondaryHighProfile,
+                        'avc1.64002a',        // H.264 High Profile Level 4.2
+                        'avc1.640029',        // H.264 High Profile Level 4.1
+                        'avc1.4d002a',        // H.264 Main Profile Level 4.2
+                        'avc1.4d0029',        // H.264 Main Profile Level 4.1
+                        'avc1.4d0028',        // H.264 Main Profile Level 4.0
+                        'avc1.42e02a',        // H.264 Constrained Baseline Level 4.2
+                        'avc1.42e028'         // H.264 Constrained Baseline Level 4.0
                     ];
-                    for (const codecStr of h264Candidates) {
+                    // 单帧硬件实测预检函数：确保显卡驱动在 quantizer 模式下真正支持 encode({ avc: { quantizer } }) 且产出有效切片
+                    const verifyQuantizerConfig = async (testCfg, qpVal) => {
+                        let probeEnc = null;
+                        let probeFrame = null;
                         try {
-                            const cfg = {
-                                codec: codecStr,
-                                width: outW,
-                                height: outH,
-                                bitrate: TARGET_VIDEO_BITRATE,
-                                framerate: TARGET_FPS,
-                                latencyMode: 'quality',
-                                avc: { format: 'avc' }
-                            };
-                            const sup = await VideoEncoder.isConfigSupported(cfg);
-                            if (sup && sup.supported) {
-                                selectedVideoCodecConfig = sup.config || cfg;
-                                webCodecsSupported = true;
-                                break;
-                            }
-                        } catch (e) {}
+                            let gotChunk = false;
+                            let probeErr = null;
+                            probeEnc = new VideoEncoder({
+                                output: (chunk) => {
+                                    if (chunk && chunk.byteLength > 0) gotChunk = true;
+                                },
+                                error: (err) => {
+                                    probeErr = err;
+                                }
+                            });
+                            probeEnc.configure(testCfg);
+                            probeFrame = new VideoFrame(offCanvas, { timestamp: 0, duration: Math.round(1_000_000 / TARGET_FPS) });
+                            probeEnc.encode(probeFrame, { keyFrame: true, avc: { quantizer: qpVal } });
+                            probeFrame.close();
+                            probeFrame = null;
+                            await probeEnc.flush();
+                            probeEnc.close();
+                            probeEnc = null;
+                            return gotChunk && !probeErr;
+                        } catch (_e) {
+                            try { if (probeFrame) probeFrame.close(); } catch (_e2) {}
+                            try { if (probeEnc && probeEnc.state !== 'closed') probeEnc.close(); } catch (_e3) {}
+                            return false;
+                        }
+                    };
+
+                    // ★ 多级零骤糊编码模板链（彻底禁用硬件 constant CBR，优先采用硬件恒定无损画质 quantizer QP=16/18，其次 32Mbps 高码率动态 VBR）
+                    const encoderVariantTemplates = [
+                        { hardwareAcceleration: 'prefer-hardware', latencyMode: 'quality', bitrateMode: 'quantizer' },
+                        { hardwareAcceleration: 'prefer-hardware', latencyMode: 'realtime', bitrateMode: 'quantizer' },
+                        { hardwareAcceleration: 'prefer-hardware', latencyMode: 'realtime', bitrateMode: 'variable', bitrate: TARGET_VIDEO_BITRATE },
+                        { hardwareAcceleration: 'prefer-hardware', latencyMode: 'quality', bitrateMode: 'variable', bitrate: TARGET_VIDEO_BITRATE },
+                        { latencyMode: 'quality', bitrateMode: 'variable', bitrate: TARGET_VIDEO_BITRATE },
+                        { hardwareAcceleration: 'prefer-software', latencyMode: 'realtime', bitrateMode: 'variable', bitrate: TARGET_SW_BITRATE }
+                    ];
+                    outerCodecLoop:
+                    for (const codecStr of h264Candidates) {
+                        for (const variant of encoderVariantTemplates) {
+                            try {
+                                const isQuant = variant.bitrateMode === 'quantizer';
+                                const baseFields = {
+                                    codec: codecStr,
+                                    width: outW,
+                                    height: outH,
+                                    framerate: TARGET_FPS,
+                                    avc: { format: 'avc' }
+                                };
+                                if (!isQuant) {
+                                    baseFields.bitrate = variant.bitrate || TARGET_VIDEO_BITRATE;
+                                }
+                                const cfg = Object.assign({}, baseFields, variant);
+                                const sup = await VideoEncoder.isConfigSupported(cfg);
+                                if (sup && sup.supported) {
+                                    const candidateFinalCfg = Object.assign({}, sup.config || cfg, baseFields, {
+                                        bitrateMode: variant.bitrateMode
+                                    });
+                                    if (isQuant) {
+                                        delete candidateFinalCfg.bitrate;
+                                        const quantOk = await verifyQuantizerConfig(candidateFinalCfg, TARGET_QUANTIZER_QP);
+                                        if (!quantOk) continue;
+                                    }
+                                    selectedVideoCodecConfig = candidateFinalCfg;
+                                    useQuantizerEncodeMode = isQuant;
+                                    webCodecsSupported = true;
+                                    break outerCodecLoop;
+                                }
+                            } catch (e) {}
+                        }
                     }
                 }
 
-                // 尝试解码源视频音轨并以 AAC (mp4a.40.2) 编码混流
-                if (webCodecsSupported && typeof window.AudioEncoder === 'function' && typeof window.AudioData === 'function' && previewVideo.src) {
+                // 尝试解码源视频音轨并以 AAC (mp4a.40.2, 44100/48000Hz, 128kbps) 编码混流
+                if (!origMutedState && webCodecsSupported && typeof window.AudioEncoder === 'function' && typeof window.AudioData === 'function' && previewVideo.src) {
                     try {
                         const resp = await fetch(previewVideo.src);
                         if (resp.ok) {
                             const arrBuf = await resp.arrayBuffer();
-                            const decCtx = new (window.AudioContext || window.webkitAudioContext)();
+                            const decCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
                             try {
                                 decodedAudioBuffer = await decCtx.decodeAudioData(arrBuf);
                             } catch (decErr) {
@@ -8288,10 +11388,11 @@ window.switchRightTab = function (mode) {
                             }
                         }
                         if (decodedAudioBuffer) {
-                            const sampleRate = decodedAudioBuffer.sampleRate || 48000;
+                            const rawSr = decodedAudioBuffer.sampleRate || 48000;
+                            const sampleRate = (rawSr === 44100 || rawSr === 48000) ? rawSr : 48000;
                             const numCh = Math.min(2, Math.max(1, decodedAudioBuffer.numberOfChannels || 2));
                             const aCfg = {
-                                codec: 'mp4a.40.2', // AAC-LC 标准音频
+                                codec: 'mp4a.40.2', // AAC-LC 标准音频 (ISO BMFF MP4 全设备通用)
                                 sampleRate: sampleRate,
                                 numberOfChannels: numCh,
                                 bitrate: TARGET_AUDIO_BITRATE
@@ -8310,73 +11411,63 @@ window.switchRightTab = function (mode) {
                 }
 
                 if (webCodecsSupported && selectedVideoCodecConfig) {
-                    const totalFrames = Math.max(1, Math.round(recordSeconds * TARGET_FPS));
-                    const frameDurationUs = Math.round(1_000_000 / TARGET_FPS);
-
-                    const muxerOpts = {
-                        target: new window.Mp4Muxer.ArrayBufferTarget(),
-                        video: {
-                            codec: 'avc',
-                            width: outW,
-                            height: outH,
-                            frameRate: TARGET_FPS
-                        },
-                        // ★ 开启 faststart（moov atom 前置），手机无需等待下载完即可秒开硬解播放
-                        fastStart: 'in-memory',
-                        firstTimestampBehavior: 'offset'
-                    };
-                    if (selectedAudioCodecConfig && decodedAudioBuffer) {
-                        muxerOpts.audio = {
-                            codec: 'aac',
-                            numberOfChannels: selectedAudioCodecConfig.numberOfChannels,
-                            sampleRate: selectedAudioCodecConfig.sampleRate
-                        };
-                    }
-
-                    const muxer = new window.Mp4Muxer.Muxer(muxerOpts);
+                    let videoEncoder = null;
+                    let muxer = null;
                     let muxerEncoderError = null;
+                    const encodedAudioChunks = [];
 
-                    const videoEncoder = new VideoEncoder({
-                        output: (chunk, meta) => {
-                            try { muxer.addVideoChunk(chunk, meta); } catch (e) { muxerEncoderError = e; }
-                        },
-                        error: (e) => {
-                            muxerEncoderError = e;
-                        }
-                    });
-                    videoEncoder.configure(selectedVideoCodecConfig);
-
-                    let audioEncoder = null;
-                    if (selectedAudioCodecConfig && decodedAudioBuffer) {
-                        audioEncoder = new AudioEncoder({
-                            output: (chunk, meta) => {
-                                try { muxer.addAudioChunk(chunk, meta); } catch (e) {}
-                            },
-                            error: (e) => {
-                                console.warn('AudioEncoder warning:', e);
-                            }
-                        });
-                        audioEncoder.configure(selectedAudioCodecConfig);
-                    }
-
-                    // 预先将对应时间段 [exportStartSec, exportStartSec + recordSeconds] 的 PCM 音频送入 AAC 编码器
-                    if (audioEncoder && decodedAudioBuffer) {
+                    // 1) 先安全预编码音频轨（支持 0.5x~2.0x 倍速线性插值重采样，确保倍速下音画时长 100% 同步）
+                    if (!origMutedState && selectedAudioCodecConfig && decodedAudioBuffer) {
                         try {
+                            const audioEncoder = new AudioEncoder({
+                                output: (chunk, meta) => {
+                                    encodedAudioChunks.push({ chunk, meta });
+                                },
+                                error: (e) => {
+                                    console.warn('AudioEncoder warning:', e);
+                                }
+                            });
+                            audioEncoder.configure(selectedAudioCodecConfig);
                             const sr = selectedAudioCodecConfig.sampleRate;
                             const nCh = selectedAudioCodecConfig.numberOfChannels;
                             const startSample = Math.max(0, Math.floor(exportStartSec * sr));
-                            const totalSamples = Math.min(
-                                Math.floor(recordSeconds * sr),
-                                Math.max(0, decodedAudioBuffer.length - startSample)
-                            );
+                            const exactOutDurSec = Math.max(1, Math.round(recordSeconds * TARGET_FPS)) / TARGET_FPS;
+                            const totalSamples = Math.max(1, Math.floor(exactOutDurSec * sr));
                             const chunkFrames = 1024;
+                            const isNormalRate = Math.abs(exportSpeedRate - 1.0) < 0.005;
                             for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
+                                if (audioEncoder.state !== 'configured') break;
                                 const curFrames = Math.min(chunkFrames, totalSamples - offset);
                                 if (curFrames <= 0) break;
                                 const planarBuf = new Float32Array(curFrames * nCh);
                                 for (let ch = 0; ch < nCh; ch++) {
                                     const srcCh = decodedAudioBuffer.getChannelData(Math.min(ch, decodedAudioBuffer.numberOfChannels - 1));
-                                    planarBuf.set(srcCh.subarray(startSample + offset, startSample + offset + curFrames), ch * curFrames);
+                                    const dstOffset = ch * curFrames;
+                                    if (isNormalRate) {
+                                        const sStart = Math.min(srcCh.length, startSample + offset);
+                                        const sEnd = Math.min(srcCh.length, sStart + curFrames);
+                                        if (sEnd > sStart) {
+                                            planarBuf.set(srcCh.subarray(sStart, sEnd), dstOffset);
+                                        }
+                                    } else {
+                                        const maxSrcIdx = srcCh.length - 1;
+                                        for (let i = 0; i < curFrames; i++) {
+                                            const srcPos = startSample + (offset + i) * exportSpeedRate;
+                                            if (srcPos > maxSrcIdx) {
+                                                planarBuf[dstOffset + i] = 0;
+                                            } else {
+                                                const idx0 = Math.min(maxSrcIdx, Math.max(0, Math.floor(srcPos)));
+                                                const idx1 = Math.min(maxSrcIdx, idx0 + 1);
+                                                const frac = srcPos - idx0;
+                                                planarBuf[dstOffset + i] = srcCh[idx0] * (1 - frac) + srcCh[idx1] * frac;
+                                            }
+                                        }
+                                    }
+                                    if (Math.abs(exportVolumeGain - 1.0) > 0.005) {
+                                        for (let i = 0; i < curFrames; i++) {
+                                            planarBuf[dstOffset + i] *= exportVolumeGain;
+                                        }
+                                    }
                                 }
                                 const timestampUs = Math.round((offset / sr) * 1_000_000);
                                 const audioData = new AudioData({
@@ -8390,114 +11481,276 @@ window.switchRightTab = function (mode) {
                                 audioEncoder.encode(audioData);
                                 audioData.close();
                             }
+                            if (audioEncoder.state === 'configured') {
+                                await audioEncoder.flush();
+                            }
+                            if (audioEncoder.state !== 'closed') {
+                                audioEncoder.close();
+                            }
                         } catch (audEncErr) {
-                            console.warn('AAC encode note:', audEncErr);
+                            console.warn('AAC encode note (fallback to video track):', audEncErr);
+                            encodedAudioChunks.length = 0;
                         }
                     }
 
-                    let isRecording = true;
-                    let encodedFrameCount = 0;
-                    let intervalId = null;
+                    // 2) 初始化 Mp4Muxer 与 VideoEncoder，并预检首帧编码是否被显卡接受
+                    try {
+                        const muxerOpts = {
+                            target: new window.Mp4Muxer.ArrayBufferTarget(),
+                            video: {
+                                codec: 'avc',
+                                width: outW,
+                                height: outH,
+                                frameRate: TARGET_FPS
+                            },
+                            fastStart: 'in-memory',
+                            firstTimestampBehavior: 'offset'
+                        };
+                        if (encodedAudioChunks.length > 0 && selectedAudioCodecConfig) {
+                            muxerOpts.audio = {
+                                codec: 'aac',
+                                numberOfChannels: selectedAudioCodecConfig.numberOfChannels,
+                                sampleRate: selectedAudioCodecConfig.sampleRate
+                            };
+                        }
+                        muxer = new window.Mp4Muxer.Muxer(muxerOpts);
+                        for (const item of encodedAudioChunks) {
+                            try { muxer.addAudioChunk(item.chunk, item.meta); } catch (e) {}
+                        }
 
-                    const finalizeWebCodecsExport = async () => {
-                        if (!isRecording) return;
-                        isRecording = false;
-                        window.__stopActiveExport = null;
-                        if (intervalId) clearInterval(intervalId);
-
-                        try {
-                            btnSaveVid.textContent = `⏳ 正在封装 H.264 + faststart MP4...`;
-                            await videoEncoder.flush();
-                            videoEncoder.close();
-                            if (audioEncoder) {
-                                await audioEncoder.flush();
-                                audioEncoder.close();
+                        videoEncoder = new VideoEncoder({
+                            output: (chunk, meta) => {
+                                try { muxer.addVideoChunk(chunk, meta); } catch (e) { muxerEncoderError = e; }
+                            },
+                            error: (e) => {
+                                muxerEncoderError = e;
                             }
-                            muxer.finalize();
+                        });
+                        videoEncoder.configure(selectedVideoCodecConfig);
+                    } catch (initEncErr) {
+                        console.warn('WebCodecs init fallback to MediaRecorder:', initEncErr);
+                        webCodecsSupported = false;
+                    }
 
-                            if (muxerEncoderError) throw muxerEncoderError;
+                    if (webCodecsSupported && videoEncoder && muxer && videoEncoder.state === 'configured') {
+                        const totalFrames = Math.max(1, Math.round(recordSeconds * TARGET_FPS));
+                        const frameDurationUs = Math.round(1_000_000 / TARGET_FPS);
+                        let isRecording = true;
+                        let encodedFrameCount = 0;
+                        let intervalId = null;
 
-                            const { buffer } = muxer.target;
-                            const blob = new Blob([buffer], { type: 'video/mp4' });
-                            const downloadUrl = URL.createObjectURL(blob);
-                            const link = document.createElement('a');
-                            link.style.display = 'none';
-                            const modeTag = isPort ? 'MobilePort' : (isDyLand ? 'DouyinFullLand' : (isLand ? 'MobileCinema' : 'WebPC'));
-                            link.download = `Laya_${modeTag}_H264_30fps_${Date.now()}.mp4`;
-                            link.href = downloadUrl;
-                            document.body.appendChild(link);
-                            link.click();
-                            setTimeout(() => {
-                                if (link.parentNode) link.parentNode.removeChild(link);
-                                URL.revokeObjectURL(downloadUrl);
-                            }, 800);
-
-                            const actualSec = Math.max(0.5, encodedFrameCount / TARGET_FPS).toFixed(1);
-                            window.showToast(`🎉 手机硬解 MP4 (H.264+AAC · 恒定30fps · faststart · ${actualSec}s) 导出成功！`);
-                        } catch (encFinalErr) {
-                            console.error('WebCodecs finalize error:', encFinalErr);
-                            window.showToast(`❌ MP4 封装失败：${encFinalErr.message || '请重试'}`);
-                        } finally {
-                            window.__isExportRecording = false;
+                        const finalizeWebCodecsExport = async () => {
+                            if (!isRecording) return;
+                            isRecording = false;
                             window.__stopActiveExport = null;
-                            previewVideo.loop = origLoopState;
-                            previewVideo.playbackRate = origPlaybackRate;
-                            previewVideo.defaultPlaybackRate = origPlaybackRate;
-                            if (offCanvas.parentNode) offCanvas.parentNode.removeChild(offCanvas);
-                            btnSaveVid.textContent = origVidBtnText;
-                            btnSaveVid.disabled = false;
-                            if (window.PlayerEngine && typeof window.PlayerEngine.ensureVideoPlayingIfActive === 'function') {
-                                window.PlayerEngine.ensureVideoPlayingIfActive(false);
+                            if (intervalId) {
+                                clearTimeout(intervalId);
+                                clearInterval(intervalId);
+                                intervalId = null;
                             }
-                        }
-                    };
 
-                    window.__stopActiveExport = finalizeWebCodecsExport;
+                            try {
+                                btnSaveVid.textContent = `⏳ 正在封装 H.264 High + faststart MP4...`;
+                                if (videoEncoder.state === 'configured') {
+                                    await videoEncoder.flush();
+                                }
+                                if (videoEncoder.state !== 'closed') {
+                                    videoEncoder.close();
+                                }
+                                muxer.finalize();
 
-                    await previewVideo.play().catch(() => {
-                        previewVideo.muted = true;
-                        return previewVideo.play().catch(() => {});
-                    });
+                                if (muxerEncoderError || encodedFrameCount === 0) {
+                                    throw (muxerEncoderError || new Error('未采集到有效视频帧'));
+                                }
 
-                    recordStartStamp = performance.now();
-                    lastFrameStamp = recordStartStamp;
+                                const { buffer } = muxer.target;
+                                const blob = new Blob([buffer], { type: 'video/mp4' });
+                                const downloadUrl = URL.createObjectURL(blob);
+                                const link = document.createElement('a');
+                                link.style.display = 'none';
+                                const modeTag = isPort ? 'MobilePort' : (isDyLand ? 'DouyinFullLand' : (isLand ? 'MobileCinema' : 'WebPC'));
+                                link.download = `SuSu_${modeTag}_H264_${TARGET_FPS}fps_${Date.now()}.mp4`;
+                                link.href = downloadUrl;
+                                document.body.appendChild(link);
+                                link.click();
+                                setTimeout(() => {
+                                    if (link.parentNode) link.parentNode.removeChild(link);
+                                    URL.revokeObjectURL(downloadUrl);
+                                }, 800);
 
-                    // ★ 严格按 30fps (每 33.33ms 一帧) 恒定帧率 (CFR) 采样并赋予固定步进时间戳，杜绝 VFR 导致手机播放变慢
-                    intervalId = setInterval(() => {
-                        if (!isRecording) return;
-                        if (encodedFrameCount >= totalFrames || previewVideo.ended || (previewVideo.currentTime >= exportStartSec + recordSeconds + 0.05)) {
-                            finalizeWebCodecsExport();
-                            return;
-                        }
+                                const actualSec = Math.max(0.5, encodedFrameCount / TARGET_FPS).toFixed(1);
+                                const audioTag = (encodedAudioChunks.length > 0 && !origMutedState) ? 'H.264+AAC' : (origMutedState ? '静音无音轨' : 'H.264');
+                                window.showToast(`🎉 全设备通用 MP4 (${audioTag} · 恒定${TARGET_FPS}fps · faststart · ${actualSec}s) 导出成功！`);
+                            } catch (encFinalErr) {
+                                console.error('WebCodecs finalize error:', encFinalErr);
+                                window.showToast(`❌ MP4 封装失败：${encFinalErr.message || '请重试'}`);
+                            } finally {
+                                window.__isExportRecording = false;
+                                window.__stopActiveExport = null;
+                                if (typeof window.restoreStageMagnifierAfterExport === 'function') {
+                                    window.restoreStageMagnifierAfterExport();
+                                }
+                                if (typeof window.__restoreLiveExportAfterDone === 'function') {
+                                    window.__restoreLiveExportAfterDone();
+                                }
+                                previewVideo.loop = origLoopState;
+                                previewVideo.playbackRate = origPlaybackRate;
+                                previewVideo.defaultPlaybackRate = origPlaybackRate;
+                                if (window.PlayerEngine && typeof window.PlayerEngine.setVideoVolume === 'function') {
+                                    window.PlayerEngine.setVideoVolume(exportVolumeGain, false, false);
+                                } else {
+                                    previewVideo.volume = exportVolumeGain;
+                                }
+                                if (window.PlayerEngine && typeof window.PlayerEngine.setVideoSoundMuted === 'function') {
+                                    window.PlayerEngine.setVideoSoundMuted(origMutedState, false, true);
+                                } else {
+                                    previewVideo.muted = origMutedState;
+                                }
+                                if (offCanvas.parentNode) offCanvas.parentNode.removeChild(offCanvas);
+                                btnSaveVid.textContent = origVidBtnText;
+                                btnSaveVid.disabled = false;
+                                if (window.PlayerEngine) {
+                                    window.PlayerEngine._stoppedAtClipEnd = false;
+                                }
+                                try { previewVideo.currentTime = exportStartSec; } catch (_e) {}
+                                if (origPausedState) {
+                                    try { previewVideo.pause(); } catch (_e) {}
+                                    if (window.PlayerEngine && typeof window.PlayerEngine.updatePlayStateUI === 'function') {
+                                        window.PlayerEngine.updatePlayStateUI(false);
+                                    }
+                                    if (window.PlayerEngine && typeof window.PlayerEngine.refreshTimeUI === 'function') {
+                                        window.PlayerEngine.refreshTimeUI();
+                                    }
+                                } else if (window.PlayerEngine && typeof window.PlayerEngine.ensureVideoPlayingIfActive === 'function') {
+                                    window.PlayerEngine.ensureVideoPlayingIfActive(true);
+                                }
+                            }
+                        };
 
-                        const exactElapsedSec = encodedFrameCount / TARGET_FPS;
-                        const now = performance.now();
-                        renderSingleFrame(now, exactElapsedSec);
+                        window.__stopActiveExport = finalizeWebCodecsExport;
 
-                        try {
-                            const timestampUs = Math.round(encodedFrameCount * (1_000_000 / TARGET_FPS));
-                            const frame = new VideoFrame(offCanvas, {
-                                timestamp: timestampUs,
-                                duration: frameDurationUs
-                            });
-                            // 每 30 帧（1秒）插入一个关键帧 I-Frame，保证手机拖动与硬解秒开
-                            videoEncoder.encode(frame, { keyFrame: (encodedFrameCount % TARGET_FPS === 0) });
-                            frame.close();
-                            encodedFrameCount++;
-                        } catch (frameErr) {
-                            console.warn('Frame encode warning:', frameErr);
-                        }
+                        await previewVideo.play().catch(() => {
+                            previewVideo.muted = true;
+                            return previewVideo.play().catch(() => {});
+                        });
 
-                        const remain = Math.max(0, recordSeconds - exactElapsedSec);
-                        const pct = Math.min(99, Math.round((encodedFrameCount / totalFrames) * 100));
-                        btnSaveVid.textContent = `🔴 导出中 ${pct}% (剩 ${remain.toFixed(1)}s · 点击立即保存)`;
+                        recordStartStamp = performance.now();
+                        lastFrameStamp = recordStartStamp;
 
-                        if (encodedFrameCount >= totalFrames) {
-                            finalizeWebCodecsExport();
-                        }
-                    }, Math.round(1000 / TARGET_FPS));
+                        // ★ 恒定 30fps/60fps (CFR) 零回跳单向顺滑采样循环：
+                        //   1. 每帧 timestamp = Math.round(frameIndex * (1e6 / TARGET_FPS)) 微秒，严格恒定帧率 CFR
+                        //   2. 严禁在正常录制中向后回跳 previewVideo.currentTime（彻底根除 GOP 硬件重解码导致的背景视频卡顿掉帧！）
+                        //   3. 当 previewVideo 超前目标帧时间超过 0.85 帧时短暂暂停等待画布追上；轻微落后时微调倍速平滑追帧
+                        let encodeBusy = false;
+                        let lastForwardSeekTs = 0;
+                        const frameStepSec = 1 / TARGET_FPS;
 
-                    return;
+                        const stepWebCodecsFrame = () => {
+                            if (!isRecording) return;
+                            if (encodedFrameCount >= totalFrames) {
+                                finalizeWebCodecsExport();
+                                return;
+                            }
+                            if (encodeBusy) {
+                                intervalId = setTimeout(stepWebCodecsFrame, 4);
+                                return;
+                            }
+                            // 若硬件编码器队列积压超过 10 帧，先暂停源视频防止超前偷跑，等队列释放后再继续
+                            if (typeof videoEncoder.encodeQueueSize === 'number' && videoEncoder.encodeQueueSize > 10) {
+                                if (!previewVideo.paused) {
+                                    try { previewVideo.pause(); } catch (_e) {}
+                                }
+                                intervalId = setTimeout(stepWebCodecsFrame, 6);
+                                return;
+                            }
+
+                            const now = performance.now();
+                            const exactElapsedSec = Math.min(recordSeconds, encodedFrameCount / TARGET_FPS);
+                            const wallElapsedSec = Math.max(0.001, (now - recordStartStamp) / 1000);
+
+                            // 尚未到达下一帧的采样时刻，按精确剩余毫秒数唤醒
+                            if (wallElapsedSec + 0.002 < exactElapsedSec) {
+                                const waitMs = Math.max(2, Math.min(12, Math.round((exactElapsedSec - wallElapsedSec) * 1000)));
+                                intervalId = setTimeout(stepWebCodecsFrame, waitMs);
+                                return;
+                            }
+
+                            encodeBusy = true;
+                            try {
+                                const targetVidTime = Math.min(
+                                    Math.max(0, vidTotalDur - 0.015),
+                                    exportStartSec + Math.min(sourceClipSpan, exactElapsedSec * exportSpeedRate)
+                                );
+                                const curVidTime = isFinite(previewVideo.currentTime) ? previewVideo.currentTime : targetVidTime;
+                                const vidDrift = curVidTime - targetVidTime; // >0 表示视频超前，<0 表示视频落后
+
+                                if (vidDrift > frameStepSec * 0.85) {
+                                    // 视频超前：零回跳暂停等待编码帧追平，绝不 backward seek 破坏硬件解码流水线
+                                    if (!previewVideo.paused) {
+                                        try { previewVideo.pause(); } catch (_e) {}
+                                    }
+                                } else {
+                                    // 视频处于同步区间或轻微落后：确保顺滑播放，必要时在 [0.94x, 1.08x] 内无感微调追齐
+                                    let desiredRate = exportSpeedRate;
+                                    if (vidDrift < -0.045) {
+                                        desiredRate = Math.min(4.0, Number((exportSpeedRate * 1.08).toFixed(3)));
+                                    } else if (vidDrift > frameStepSec * 0.35) {
+                                        desiredRate = Math.max(0.25, Number((exportSpeedRate * 0.94).toFixed(3)));
+                                    }
+                                    if (Math.abs((previewVideo.playbackRate || 1) - desiredRate) > 0.015) {
+                                        try { previewVideo.playbackRate = desiredRate; } catch (_e) {}
+                                    }
+                                    if (!previewVideo.seeking && vidDrift < -1.25 && (now - lastForwardSeekTs > 1200)) {
+                                        lastForwardSeekTs = now;
+                                        try { previewVideo.currentTime = targetVidTime; } catch (_e) {}
+                                    }
+                                    if (previewVideo.paused && !previewVideo.ended && targetVidTime < vidTotalDur - 0.025) {
+                                        previewVideo.play().catch(() => {});
+                                    }
+                                }
+
+                                renderSingleFrame(now, exactElapsedSec);
+
+                                if (videoEncoder.state === 'configured' && encodedFrameCount < totalFrames) {
+                                    // 每帧 timestamp = frameIndex * (1e6 / fps) 微秒，严格保证 CFR，关键帧间隔 2 秒（避免 1 秒频繁 IDR 与自然转场撞车）
+                                    const frameIndex = encodedFrameCount;
+                                    const timestampUs = Math.round(frameIndex * (1e6 / TARGET_FPS));
+                                    const frame = new VideoFrame(offCanvas, {
+                                        timestamp: timestampUs,
+                                        duration: frameDurationUs
+                                    });
+                                    const isKey = (frameIndex === 0 || frameIndex % TARGET_GOP_FRAMES === 0);
+                                    const encodeOpts = useQuantizerEncodeMode
+                                        ? { keyFrame: isKey, avc: { quantizer: TARGET_QUANTIZER_QP } }
+                                        : { keyFrame: isKey };
+                                    videoEncoder.encode(frame, encodeOpts);
+                                    frame.close();
+                                    encodedFrameCount++;
+                                }
+
+                                const curProgressSec = encodedFrameCount / TARGET_FPS;
+                                const remain = Math.max(0, recordSeconds - curProgressSec);
+                                const pct = Math.min(99, Math.round((encodedFrameCount / totalFrames) * 100));
+                                btnSaveVid.textContent = `🔴 导出中 ${pct}% (剩 ${remain.toFixed(1)}s · 点击立即保存)`;
+
+                                if (encodedFrameCount >= totalFrames) {
+                                    finalizeWebCodecsExport();
+                                    return;
+                                }
+                            } catch (frameErr) {
+                                console.warn('Frame encode warning:', frameErr);
+                            } finally {
+                                encodeBusy = false;
+                            }
+                            if (isRecording) {
+                                intervalId = setTimeout(stepWebCodecsFrame, 4);
+                            }
+                        };
+
+                        intervalId = setTimeout(stepWebCodecsFrame, 4);
+
+                        return;
+                    }
                 }
 
                 // =========================================================================
@@ -8507,38 +11760,42 @@ window.switchRightTab = function (mode) {
                 const videoTrack = canvasStream.getVideoTracks()[0];
 
                 let audioTracks = [];
-                try {
-                    if (!window._audioCtx) {
-                        window._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                    }
-                    if (window._audioCtx.state === 'suspended') {
-                        await window._audioCtx.resume();
-                    }
-                    if (!window._audioSrcNode) {
-                        window._audioSrcNode = window._audioCtx.createMediaElementSource(previewVideo);
-                        window._audioDstNode = window._audioCtx.createMediaStreamDestination();
-                        window._audioGainNode = window._audioCtx.createGain();
-                        window._audioGainNode.gain.value = 1.0;
-                        window._audioSrcNode.connect(window._audioGainNode);
-                        window._audioGainNode.connect(window._audioDstNode);
-                        window._audioGainNode.connect(window._audioCtx.destination);
-                    }
-                    if (window._audioDstNode && window._audioDstNode.stream) {
-                        audioTracks = window._audioDstNode.stream.getAudioTracks().filter(t => t.readyState === 'live');
-                    }
-                } catch (audioErr) {
-                    console.warn('WebAudio stream note:', audioErr);
-                }
-
-                if (!audioTracks || audioTracks.length === 0) {
+                if (!origMutedState) {
                     try {
-                        const nativeVidStream = previewVideo.captureStream
-                            ? previewVideo.captureStream()
-                            : (previewVideo.mozCaptureStream ? previewVideo.mozCaptureStream() : null);
-                        if (nativeVidStream && nativeVidStream.getAudioTracks().length > 0) {
-                            audioTracks = nativeVidStream.getAudioTracks().filter(t => t.readyState === 'live');
+                        if (!window._audioCtx) {
+                            window._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                         }
-                    } catch (e) {}
+                        if (window._audioCtx.state === 'suspended') {
+                            await window._audioCtx.resume();
+                        }
+                        if (!window._audioSrcNode) {
+                            window._audioSrcNode = window._audioCtx.createMediaElementSource(previewVideo);
+                            window._audioDstNode = window._audioCtx.createMediaStreamDestination();
+                            window._audioGainNode = window._audioCtx.createGain();
+                            window._audioSrcNode.connect(window._audioGainNode);
+                            window._audioGainNode.connect(window._audioDstNode);
+                            window._audioGainNode.connect(window._audioCtx.destination);
+                        }
+                        if (window._audioGainNode) {
+                            window._audioGainNode.gain.value = exportVolumeGain;
+                        }
+                        if (window._audioDstNode && window._audioDstNode.stream) {
+                            audioTracks = window._audioDstNode.stream.getAudioTracks().filter(t => t.readyState === 'live');
+                        }
+                    } catch (audioErr) {
+                        console.warn('WebAudio stream note:', audioErr);
+                    }
+
+                    if (!audioTracks || audioTracks.length === 0) {
+                        try {
+                            const nativeVidStream = previewVideo.captureStream
+                                ? previewVideo.captureStream()
+                                : (previewVideo.mozCaptureStream ? previewVideo.mozCaptureStream() : null);
+                            if (nativeVidStream && nativeVidStream.getAudioTracks().length > 0) {
+                                audioTracks = nativeVidStream.getAudioTracks().filter(t => t.readyState === 'live');
+                            }
+                        } catch (e) {}
+                    }
                 }
 
                 await previewVideo.play().catch(() => {
@@ -8554,17 +11811,17 @@ window.switchRightTab = function (mode) {
                     ...canvasStream.getVideoTracks()
                 ]);
 
-                // 严格优先 H.264 Baseline/Main Profile + AAC MP4（不使用 VP9/AV1）
+                // 严格固定 H.264 (avc1) + AAC (mp4a.40.2) 标准 MP4 格式，绝不产出 WebM 等其它格式
                 const tryConfigs = [
-                    { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.42E01F, mp4a.40.2"', ext: 'mp4' },
-                    { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.4D401F, mp4a.40.2"', ext: 'mp4' },
-                    { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.42E028, mp4a.40.2"', ext: 'mp4' },
+                    { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.640033, mp4a.40.2"', ext: 'mp4' },
+                    { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.640028, mp4a.40.2"', ext: 'mp4' },
                     { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.4D4028, mp4a.40.2"', ext: 'mp4' },
+                    { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.42E028, mp4a.40.2"', ext: 'mp4' },
+                    { stream: streamWithAudio, mime: 'video/mp4;codecs="avc1.42E01F, mp4a.40.2"', ext: 'mp4' },
                     { stream: streamWithAudio, mime: 'video/mp4', ext: 'mp4' },
+                    { stream: streamVideoOnly, mime: 'video/mp4;codecs="avc1.640028"', ext: 'mp4' },
                     { stream: streamVideoOnly, mime: 'video/mp4;codecs="avc1.42E01F"', ext: 'mp4' },
-                    { stream: streamVideoOnly, mime: 'video/mp4', ext: 'mp4' },
-                    { stream: streamWithAudio, mime: 'video/webm;codecs="h264,opus"', ext: 'mp4' },
-                    { stream: streamWithAudio, mime: 'video/webm', ext: 'webm' }
+                    { stream: streamVideoOnly, mime: 'video/mp4', ext: 'mp4' }
                 ];
 
                 let recorder = null;
@@ -8609,6 +11866,12 @@ window.switchRightTab = function (mode) {
                     if (bgTimerId) clearInterval(bgTimerId);
                     if (stopTimeoutId) clearTimeout(stopTimeoutId);
                     try {
+                        renderSingleFrame(performance.now(), recordSeconds);
+                        if (videoTrack && typeof videoTrack.requestFrame === 'function') {
+                            videoTrack.requestFrame();
+                        }
+                    } catch (_e) {}
+                    try {
                         if (recorder && recorder.state !== 'inactive') {
                             recorder.stop();
                         }
@@ -8619,14 +11882,45 @@ window.switchRightTab = function (mode) {
                 recorder.onstop = () => {
                     window.__isExportRecording = false;
                     window.__stopActiveExport = null;
+                    if (typeof window.restoreStageMagnifierAfterExport === 'function') {
+                        window.restoreStageMagnifierAfterExport();
+                    }
+                    if (typeof window.__restoreLiveExportAfterDone === 'function') {
+                        window.__restoreLiveExportAfterDone();
+                    }
                     previewVideo.loop = origLoopState;
                     previewVideo.playbackRate = origPlaybackRate;
                     previewVideo.defaultPlaybackRate = origPlaybackRate;
+                    if (window._audioGainNode) {
+                        window._audioGainNode.gain.value = 1.0;
+                    }
+                    if (window.PlayerEngine && typeof window.PlayerEngine.setVideoVolume === 'function') {
+                        window.PlayerEngine.setVideoVolume(exportVolumeGain, false, false);
+                    } else {
+                        previewVideo.volume = exportVolumeGain;
+                    }
+                    if (window.PlayerEngine && typeof window.PlayerEngine.setVideoSoundMuted === 'function') {
+                        window.PlayerEngine.setVideoSoundMuted(origMutedState, false, true);
+                    } else {
+                        previewVideo.muted = origMutedState;
+                    }
                     if (offCanvas.parentNode) offCanvas.parentNode.removeChild(offCanvas);
                     btnSaveVid.textContent = origVidBtnText;
                     btnSaveVid.disabled = false;
-                    if (window.PlayerEngine && typeof window.PlayerEngine.ensureVideoPlayingIfActive === 'function') {
-                        window.PlayerEngine.ensureVideoPlayingIfActive(false);
+                    if (window.PlayerEngine) {
+                        window.PlayerEngine._stoppedAtClipEnd = false;
+                    }
+                    try { previewVideo.currentTime = exportStartSec; } catch (_e) {}
+                    if (origPausedState) {
+                        try { previewVideo.pause(); } catch (_e) {}
+                        if (window.PlayerEngine && typeof window.PlayerEngine.updatePlayStateUI === 'function') {
+                            window.PlayerEngine.updatePlayStateUI(false);
+                        }
+                        if (window.PlayerEngine && typeof window.PlayerEngine.refreshTimeUI === 'function') {
+                            window.PlayerEngine.refreshTimeUI();
+                        }
+                    } else if (window.PlayerEngine && typeof window.PlayerEngine.ensureVideoPlayingIfActive === 'function') {
+                        window.PlayerEngine.ensureVideoPlayingIfActive(true);
                     }
 
                     if (chunks.length === 0) {
@@ -8639,7 +11933,7 @@ window.switchRightTab = function (mode) {
                     const link = document.createElement('a');
                     link.style.display = 'none';
                     const modeTag = isPort ? 'MobilePort' : (isDyLand ? 'DouyinFullLand' : (isLand ? 'MobileCinema' : 'WebPC'));
-                    link.download = `Laya_${modeTag}_1080P_30fps_${Date.now()}.${selectedFormat.ext}`;
+                    link.download = `SuSu_${modeTag}_1080P_30fps_${Date.now()}.${selectedFormat.ext}`;
                     link.href = downloadUrl;
                     document.body.appendChild(link);
                     link.click();
@@ -8660,9 +11954,12 @@ window.switchRightTab = function (mode) {
                     if (!isRecording) return;
                     const now = performance.now();
                     const elapsed = (now - recordStartStamp) / 1000;
-                    if (elapsed >= recordSeconds || previewVideo.ended || (previewVideo.currentTime >= exportStartSec + recordSeconds + 0.05)) {
+                    if (elapsed >= recordSeconds || previewVideo.ended || (previewVideo.currentTime >= exportStartSec + sourceClipSpan + 0.05)) {
                         finishRecording();
                         return;
+                    }
+                    if (previewVideo.paused && !previewVideo.ended) {
+                        previewVideo.play().catch(() => {});
                     }
                     renderSingleFrame(now, elapsed);
                     if (videoTrack && typeof videoTrack.requestFrame === 'function') {
@@ -8678,9 +11975,28 @@ window.switchRightTab = function (mode) {
             } catch (err) {
                 window.__isExportRecording = false;
                 window.__stopActiveExport = null;
+                if (typeof window.restoreStageMagnifierAfterExport === 'function') {
+                    window.restoreStageMagnifierAfterExport();
+                }
+                if (typeof window.__restoreLiveExportAfterDone === 'function') {
+                    window.__restoreLiveExportAfterDone();
+                }
                 previewVideo.loop = origLoopState;
                 previewVideo.playbackRate = origPlaybackRate;
                 previewVideo.defaultPlaybackRate = origPlaybackRate;
+                if (window._audioGainNode) {
+                    window._audioGainNode.gain.value = 1.0;
+                }
+                if (window.PlayerEngine && typeof window.PlayerEngine.setVideoVolume === 'function') {
+                    window.PlayerEngine.setVideoVolume(exportVolumeGain, false, false);
+                } else {
+                    previewVideo.volume = exportVolumeGain;
+                }
+                if (window.PlayerEngine && typeof window.PlayerEngine.setVideoSoundMuted === 'function') {
+                    window.PlayerEngine.setVideoSoundMuted(origMutedState, false, true);
+                } else {
+                    previewVideo.muted = origMutedState;
+                }
                 if (offCanvas.parentNode) offCanvas.parentNode.removeChild(offCanvas);
                 console.error(err);
                 btnSaveVid.textContent = origVidBtnText;
@@ -8971,25 +12287,317 @@ window.switchRightTab = function (mode) {
     const inLiveHostName = document.getElementById('in-live-host-name');
     const btnLiveRandName = document.getElementById('btn-live-rand-name');
     const btnLiveRandNameBtn = document.getElementById('btn-live-rand-name-btn');
+    const btnLiveRandHostAv = document.getElementById('btn-live-rand-host-av');
+    const btnLiveUploadHostAv = document.getElementById('btn-live-upload-host-av');
+    const btnLiveUploadHostAvBtn = document.getElementById('btn-live-upload-host-av-btn');
+    const inLiveHostAvatarFile = document.getElementById('in-live-host-avatar-file');
     const inLiveHostId = document.getElementById('in-live-host-id');
     const btnLiveRandId = document.getElementById('btn-live-rand-id');
     const btnLiveRandIdBtn = document.getElementById('btn-live-rand-id-btn');
+
+    const selLiveAudAvatarMode = document.getElementById('sel-live-aud-avatar-mode');
+    const btnLiveRandAudAv = document.getElementById('btn-live-rand-aud-av');
+    const btnLiveRandAudAvBtn = document.getElementById('btn-live-rand-aud-av-btn');
+    const btnLiveUploadAudAv = document.getElementById('btn-live-upload-aud-av');
+    const btnLiveUploadAudAvBtn = document.getElementById('btn-live-upload-aud-av-btn');
+    const inLiveAudAvatarFile = document.getElementById('in-live-aud-avatar-file');
+    const liveAudAvatarsBox = document.getElementById('live-aud-avatars');
+
+    const inLiveViewersText = document.getElementById('in-live-viewers-text');
+    const btnLiveRandViewers = document.getElementById('btn-live-rand-viewers');
+    const btnLiveRandViewersBtn = document.getElementById('btn-live-rand-viewers-btn');
     const inLiveViewers = document.getElementById('in-live-viewers');
     const txtLiveViewers = document.getElementById('txt-live-viewers');
+    const liveViewerPillTop = document.getElementById('live-viewer-pill-top');
+    const liveLeftLivePill = document.getElementById('live-left-live-pill');
+    const liveLeftLiveViewers = document.getElementById('live-left-live-viewers');
+
+        // 直播间顶部胶囊标签（Laya 精选动态滚动话题 / 直播广场）自定义与随机控件
+    const inLiveBrandTag = document.getElementById('in-live-brand-tag');
+    const btnLiveRandBrandTag = document.getElementById('btn-live-rand-brand-tag');
+    const btnLiveRandBrandTagBtn = document.getElementById('btn-live-rand-brand-tag-btn');
+    const inLiveSquareTag = document.getElementById('in-live-square-tag');
+
+    // 礼物进场提示条控件
+    const btnLiveUploadGiftAv = document.getElementById('btn-live-upload-gift-av');
+    const inLiveGiftAvatarFile = document.getElementById('in-live-gift-avatar-file');
+    const btnLiveRandGiftAv = document.getElementById('btn-live-rand-gift-av');
+    const btnLiveRandGiftAll = document.getElementById('btn-live-rand-gift-all');
+    const inLiveGiftUser = document.getElementById('in-live-gift-user');
+    const btnLiveRandGiftUser = document.getElementById('btn-live-rand-gift-user');
+    const btnLiveRandGiftUserBtn = document.getElementById('btn-live-rand-gift-user-btn');
+    const inLiveGiftName = document.getElementById('in-live-gift-name');
+    const btnLiveRandGiftName = document.getElementById('btn-live-rand-gift-name');
+    const btnLiveRandGiftNameBtn = document.getElementById('btn-live-rand-gift-name-btn');
+    const selLiveGiftPreset = document.getElementById('sel-live-gift-preset');
+    const inLiveGiftIcon = document.getElementById('in-live-gift-icon');
+    const btnLiveRandGiftIcon = document.getElementById('btn-live-rand-gift-icon');
+    const inLiveGiftCount = document.getElementById('in-live-gift-count');
+    const btnLiveRandGiftCount = document.getElementById('btn-live-rand-gift-count');
+    const btnLiveRandGiftCountBtn = document.getElementById('btn-live-rand-gift-count-btn');
+    const inLiveGiftMinQty = document.getElementById('in-live-gift-min-qty');
+    const inLiveGiftMaxQty = document.getElementById('in-live-gift-max-qty');
+    const txtLiveGiftQtyRange = document.getElementById('txt-live-gift-qty-range');
+    const giftQtyPresetBtns = document.querySelectorAll('.btn-gift-qty-preset');
+    const swLiveGiftEmptyGap = document.getElementById('sw-live-gift-empty-gap');
+    const txtLiveGiftGapStatus = document.getElementById('txt-live-gift-gap-status');
+    const btnLiveToggleGiftGapNow = document.getElementById('btn-live-toggle-gift-gap-now');
+    const inLiveGiftGapMin = document.getElementById('in-live-gift-gap-min');
+    const inLiveGiftGapMax = document.getElementById('in-live-gift-gap-max');
+    const inLiveGiftStaySec = document.getElementById('in-live-gift-stay-sec');
+    const inLiveGiftFadeSec = document.getElementById('in-live-gift-fade-sec');
+    const giftGapPresetBtns = document.querySelectorAll('.btn-gift-gap-preset');
+    const inLiveGiftColor = document.getElementById('in-live-gift-color');
+    const inLiveGiftColorHex = document.getElementById('in-live-gift-color-hex');
+    const btnLiveRandGiftColor = document.getElementById('btn-live-rand-gift-color');
+
     const inLiveDanmakuList = document.getElementById('in-live-danmaku-list');
     const inLiveDmColor = document.getElementById('in-live-dm-color');
     const inLiveDmColorHex = document.getElementById('in-live-dm-color-hex');
     const inLiveFollowColor = document.getElementById('in-live-follow-color');
     const inLiveFollowColorHex = document.getElementById('in-live-follow-color-hex');
+    const inLiveDmScale = document.getElementById('in-live-dm-scale');
+    const txtLiveDmScale = document.getElementById('txt-live-dm-scale');
+    const inLiveDmBoxScale = document.getElementById('in-live-dm-box-scale');
+    const btnLiveResetDmSize = document.getElementById('btn-live-reset-dm-size');
+    const btnLiveResetDmPos = document.getElementById('btn-live-reset-dm-pos');
+    const btnLiveResetDmArea = document.getElementById('btn-live-reset-dm-area');
+    const btnLiveResetDmFont = document.getElementById('btn-live-reset-dm-font');
+    const btnLivePanelAreaDown = document.getElementById('btn-live-panel-area-down');
+    const btnLivePanelAreaUp = document.getElementById('btn-live-panel-area-up');
+    const btnLivePanelFontDown = document.getElementById('btn-live-panel-font-down');
+    const btnLivePanelFontUp = document.getElementById('btn-live-panel-font-up');
+    const inLiveDmAreaWidth = document.getElementById('in-live-dm-area-width');
+    const inLiveDmMaxRows = document.getElementById('in-live-dm-max-rows');
+    const txtLiveDmArea = document.getElementById('txt-live-dm-area');
+    const liveChatScrollBox = document.getElementById('live-chat-scroll-box');
+    const liveDmResizeHandle = document.getElementById('live-dm-resize-handle');
     const inLiveDmSpeed = document.getElementById('in-live-dm-speed');
     const txtLiveDmSpeed = document.getElementById('txt-live-dm-speed');
+    const inLiveHeartDensity = document.getElementById('in-live-heart-density');
+    const txtLiveHeartDensity = document.getElementById('txt-live-heart-density');
+    const swLiveRainbowNick = document.getElementById('sw-live-rainbow-nick');
+    const swLiveAutoRollDm = document.getElementById('sw-live-auto-roll-dm');
+    const swLiveAutoCycleGift = document.getElementById('sw-live-auto-cycle-gift');
+    const swLiveDmRowHeart = document.getElementById('sw-live-dm-row-heart');
 
-    // 同步主播头像与当前竖屏头像
+    // 直播间内部显示节点
+    const liveFollowMiniAv = document.getElementById('dy-live-follow-mini-av');
+    const liveAudImgs = document.querySelectorAll('#live-aud-avatars .live-aud-img');
+    const liveJoinTickerRow = document.getElementById('live-join-ticker-row');
+    const liveGiftComboBanner = document.getElementById('live-gift-combo-banner');
+    const liveGiftSenderAv = document.getElementById('live-gift-sender-av');
+    const liveGiftSenderName = document.getElementById('live-gift-sender-name');
+    const liveGiftDescTxt = document.getElementById('live-gift-desc-txt');
+    const liveGiftItemIcon = document.getElementById('live-gift-item-icon');
+    const liveGiftComboNum = document.getElementById('live-gift-combo-num');
+    const liveLayaBrandPill = document.getElementById('live-laya-brand-pill');
+    const liveLayaBrandTxt = document.getElementById('live-laya-brand-txt');
+    const liveSubSquarePill = document.getElementById('live-sub-square-pill');
+    const liveSubTxtSquare = document.getElementById('live-sub-txt-square');
+    const liveSysNoticeEl = document.getElementById('live-sys-notice');
+    const liveSysNoticeTxt = document.getElementById('live-sys-notice-txt');
+    const liveRoomWelcomeEl = document.getElementById('live-room-welcome');
+    const liveRoomWelcomeTxt = document.getElementById('live-room-welcome-txt');
+    const inLiveWelcomeTxt = document.getElementById('in-live-welcome-txt');
+    const btnLiveRandWelcome = document.getElementById('btn-live-rand-welcome');
+    const btnLiveRandWelcomeBtn = document.getElementById('btn-live-rand-welcome-btn');
+    const swLiveShowWelcome = document.getElementById('sw-live-show-welcome');
+    const inLiveNoticeTxt = document.getElementById('in-live-notice-txt');
+    const btnLiveRandNotice = document.getElementById('btn-live-rand-notice');
+    const btnLiveRandNoticeBtn = document.getElementById('btn-live-rand-notice-btn');
+    const swLiveShowNotice = document.getElementById('sw-live-show-notice');
+
+    // ★ 1. 右上角观众头像：直接采用内置 153+ 海外华人真实社交头像库 (Base64 高清原图秒开，绝不使用假剪影小人或蓝色 Laya 图标)
+    function getDouyinLiveAudiencePool(mode) {
+        const db = window.LAYA_ASIAN_AVATARS || {};
+        const beauties = Array.isArray(db.beauties) ? db.beauties : [];
+        const guys = Array.isArray(db.guys) ? db.guys : [];
+        const vibes = Array.isArray(db.vibes) ? db.vibes : [];
+        const pets = Array.isArray(db.pets) ? db.pets : [];
+        const anime = Array.isArray(db.anime) ? db.anime : [];
+
+        if (mode === 'beauties') {
+            return beauties.length ? beauties : [...beauties, ...guys];
+        }
+        if (mode === 'guys') {
+            return guys.length ? guys : [...guys, ...beauties];
+        }
+        if (mode === 'vibes') {
+            return vibes.length ? vibes : [...vibes, ...beauties];
+        }
+        if (mode === 'pets') {
+            return pets.length ? pets : [...pets, ...beauties];
+        }
+        if (mode === 'anime') {
+            return anime.length ? anime : [...anime, ...beauties];
+        }
+        if (mode === 'real') {
+            return [...beauties, ...guys];
+        }
+        // 默认 overseas-mix / douyin-mix：海外华人 IG / 小红书 / 台湾真实生活照 + 氛围感风景 + 萌宠混搭
+        return [...beauties, ...guys, ...vibes, ...pets];
+    }
+
+    let liveAudUsedIndices = [-1, -1, -1];
+
+    function syncLiveAudienceAvatars(randomize = true) {
+        if (selLiveAudAvatarMode && (selLiveAudAvatarMode.value === 'douyin-default' || selLiveAudAvatarMode.value === 'douyin-mix')) {
+            selLiveAudAvatarMode.value = 'overseas-mix';
+        }
+        const mode = selLiveAudAvatarMode ? selLiveAudAvatarMode.value : 'overseas-mix';
+        const pool = getDouyinLiveAudiencePool(mode);
+
+        if (liveAudImgs.length > 0 && pool.length > 0) {
+            const avoidUrls = new Set();
+            if (dyAvatarImg && dyAvatarImg.src) avoidUrls.add(dyAvatarImg.src);
+            liveAudImgs.forEach((img, idx) => {
+                let dataUrl = '';
+                if (!randomize && liveAudUsedIndices[idx] >= 0 && liveAudUsedIndices[idx] < pool.length) {
+                    dataUrl = pool[liveAudUsedIndices[idx]];
+                } else if (typeof window.claimUniqueAvatarFromPool === 'function') {
+                    dataUrl = window.claimUniqueAvatarFromPool(pool, avoidUrls);
+                    const foundIdx = pool.indexOf(dataUrl);
+                    liveAudUsedIndices[idx] = foundIdx >= 0 ? foundIdx : idx;
+                } else {
+                    const cand = Math.floor(Math.random() * pool.length);
+                    liveAudUsedIndices[idx] = cand;
+                    dataUrl = pool[cand];
+                }
+                if (dataUrl) {
+                    avoidUrls.add(dataUrl);
+                    img.src = dataUrl;
+                    img.setAttribute('data-export-src', dataUrl);
+                }
+            });
+        }
+    }
+    window.syncLiveAudienceAvatars = syncLiveAudienceAvatars;
+    syncLiveAudienceAvatars(true);
+
+    function triggerRandomLiveAudAvatars(e) {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        syncLiveAudienceAvatars(true);
+        window.showToast('🎲 已隨機更換右上角 3 位抖音觀眾頭像');
+    }
+
+    if (selLiveAudAvatarMode) {
+        selLiveAudAvatarMode.addEventListener('change', () => {
+            if (window.__isRestoringStorage) return;
+            syncLiveAudienceAvatars(true);
+            window.showToast('👤 已隨機切換抖音直播觀眾頭像風格');
+        });
+    }
+    if (btnLiveRandAudAv) {
+        btnLiveRandAudAv.addEventListener('click', triggerRandomLiveAudAvatars);
+    }
+    if (btnLiveRandAudAvBtn) {
+        btnLiveRandAudAvBtn.addEventListener('click', triggerRandomLiveAudAvatars);
+    }
+
+    // ★ 支持上传自定义观众头像（点击画面右上角 3 位观众头像 或 点击右侧「📤上传」按钮均可直接上传本地图片）
+    let audUploadRotateIdx = 0;
+    const triggerUploadAudAvatars = (e) => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        if (inLiveAudAvatarFile) inLiveAudAvatarFile.click();
+    };
+    if (btnLiveUploadAudAv) btnLiveUploadAudAv.addEventListener('click', triggerUploadAudAvatars);
+    if (btnLiveUploadAudAvBtn) btnLiveUploadAudAvBtn.addEventListener('click', triggerUploadAudAvatars);
+    if (liveAudAvatarsBox) {
+        // 左键点击画面右上角观众头像：直接弹出文件选择上传头像；右键点击：随机换一批
+        liveAudAvatarsBox.addEventListener('click', triggerUploadAudAvatars);
+        liveAudAvatarsBox.addEventListener('contextmenu', triggerRandomLiveAudAvatars);
+    }
+    if (inLiveAudAvatarFile) {
+        inLiveAudAvatarFile.addEventListener('change', (e) => {
+            const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('image/'));
+            if (!files.length) return;
+            files.slice(0, 3).forEach((file, idx) => {
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    const dataUrl = ev.target.result;
+                    if (!dataUrl) return;
+                    if (files.length === 1) {
+                        // 若只选了 1 张图片，依次轮流替换第 1、2、3 个观众头像
+                        const targetImg = liveAudImgs[audUploadRotateIdx % liveAudImgs.length] || liveAudImgs[0];
+                        audUploadRotateIdx = (audUploadRotateIdx + 1) % Math.max(1, liveAudImgs.length);
+                        if (targetImg) {
+                            targetImg.src = dataUrl;
+                            targetImg.setAttribute('data-export-src', dataUrl);
+                        }
+                    } else if (liveAudImgs[idx]) {
+                        liveAudImgs[idx].src = dataUrl;
+                        liveAudImgs[idx].setAttribute('data-export-src', dataUrl);
+                    }
+                };
+                reader.readAsDataURL(file);
+            });
+            window.showToast('📤 已成功上傳並替換右上角觀眾頭像');
+            inLiveAudAvatarFile.value = '';
+        });
+    }
+
+    // ★ 支持上传自定义左上角主播头像（点击画面左上角主播头像 或 点击右侧「📤上传头像」按钮均可直接上传本地图片！）
+    const applyUploadedHostAvatarDataUrl = (dataUrl) => {
+        if (!dataUrl) return;
+        if (liveHostAvatarImg) {
+            liveHostAvatarImg.src = dataUrl;
+            liveHostAvatarImg.setAttribute('data-export-src', dataUrl);
+        }
+        if (liveFollowMiniAv) {
+            liveFollowMiniAv.src = dataUrl;
+            liveFollowMiniAv.setAttribute('data-export-src', dataUrl);
+        }
+        if (typeof syncAuthorAvatarEverywhere === 'function') {
+            syncAuthorAvatarEverywhere(dataUrl, true);
+        } else if (dyAvatarImg) {
+            dyAvatarImg.src = dataUrl;
+            dyAvatarImg.setAttribute('data-export-src', dataUrl);
+        }
+        window.showToast('📤 主播頭像已成功上傳更新！');
+    };
+
+    const triggerUploadHostAvatar = (e) => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        if (inLiveHostAvatarFile) {
+            inLiveHostAvatarFile.click();
+        } else {
+            const up = document.getElementById('dy-avatar-uploader');
+            if (up) up.click();
+        }
+    };
+    const triggerRandomHostAvatar = (e) => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        const rndBtn = document.getElementById('btn-random-author-avatar');
+        if (rndBtn) rndBtn.click();
+    };
+    if (btnLiveUploadHostAv) btnLiveUploadHostAv.addEventListener('click', triggerUploadHostAvatar);
+    if (btnLiveUploadHostAvBtn) btnLiveUploadHostAvBtn.addEventListener('click', triggerUploadHostAvatar);
+    if (btnLiveRandHostAv) btnLiveRandHostAv.addEventListener('click', triggerRandomHostAvatar);
+    if (inLiveHostAvatarFile) {
+        inLiveHostAvatarFile.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file || !file.type.startsWith('image/')) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                applyUploadedHostAvatarDataUrl(ev.target.result);
+            };
+            reader.readAsDataURL(file);
+            inLiveHostAvatarFile.value = '';
+        });
+    }
+
     if (dyAvatarImg && liveHostAvatarImg) {
         const syncLiveAvatar = () => {
             const curSrc = dyAvatarImg.getAttribute('src') || dyAvatarImg.src;
             if (curSrc && liveHostAvatarImg.getAttribute('src') !== curSrc) {
                 liveHostAvatarImg.src = curSrc;
+            }
+            if (curSrc && liveFollowMiniAv && liveFollowMiniAv.getAttribute('src') !== curSrc) {
+                liveFollowMiniAv.src = curSrc;
             }
         };
         syncLiveAvatar();
@@ -8999,140 +12607,2439 @@ window.switchRightTab = function (mode) {
         }
     }
     if (liveHostAvatarWrap) {
-        liveHostAvatarWrap.addEventListener('click', (e) => {
+        // 左键点击画面左上角主播头像：直接弹出文件选择框上传本地头像！右键点击：随机换头像
+        liveHostAvatarWrap.addEventListener('click', triggerUploadHostAvatar);
+        liveHostAvatarWrap.addEventListener('contextmenu', triggerRandomHostAvatar);
+    }
+
+    // ★ 2. 本场点赞 + 右上角在线人数 + 左上角 LIVE 在线人数：
+    // 全面支持 1000 ~ 200万 随机（如 5.6萬、10.2萬、25.3萬、138.5萬）、双击画面文字原地编辑、以及右侧面板编辑/滑块调节
+    const liveHostNameRow = document.getElementById('live-host-name-row');
+    const liveHostIdRow = document.getElementById('live-host-id-row');
+
+    function formatViewerNumberText(numVal) {
+        const n = Math.max(1000, Math.min(2000000, Number(numVal) || 102000));
+        const unit = window.__currentLangMode === 'simp' ? '万' : '萬';
+        if (n >= 10000) {
+            return (n / 10000).toFixed(1) + unit;
+        }
+        return String(Math.round(n));
+    }
+
+    function formatLiveLikesNumberText(numVal) {
+        const n = Math.max(1000, Math.min(12990000, Number(numVal) || 256000));
+        const unit = window.__currentLangMode === 'simp' ? '万' : '萬';
+        if (n >= 10000) {
+            return (n / 10000).toFixed(1) + unit;
+        }
+        return String(Math.round(n));
+    }
+
+    // 生成 1000 ~ 200万 之间的逼真随机数值（几千显示整数，几万~200万显示 x.x萬 / xxx.x萬）
+    function generateRandom1kTo2M() {
+        const unit = window.__currentLangMode === 'simp' ? '万' : '萬';
+        const r = Math.random();
+        let numVal = 102000;
+        let dispTxt = `10.2${unit}`;
+        if (r < 0.14) {
+            // 1000 ~ 9900 (如 1680, 3520, 6890, 8420)
+            numVal = Math.floor(10 + Math.random() * 89) * 100 + Math.floor(Math.random() * 9) * 10;
+            dispTxt = String(numVal);
+        } else if (r < 0.58) {
+            // 1.1万 ~ 39.9万 (如 5.2万、5.8万、10.2万、25.3万)
+            const wan = (1.1 + Math.random() * 38.8).toFixed(1);
+            numVal = Math.round(parseFloat(wan) * 10000);
+            dispTxt = `${wan}${unit}`;
+        } else {
+            // 40.1万 ~ 199.8万 (如 56.4万、88.2万、128.5万、186.3万)
+            const wan = (40.1 + Math.random() * 159.7).toFixed(1);
+            numVal = Math.round(parseFloat(wan) * 10000);
+            dispTxt = `${wan}${unit}`;
+        }
+        return { numVal, dispTxt };
+    }
+
+    function applyLiveViewersDisplay(dispStr, syncSliderVal = null) {
+        const isSimp = window.__currentLangMode === 'simp';
+        const cleanTxt = String(dispStr || '10.2萬').replace(/(人在线|人在線)$/, '').trim() || '10.2萬';
+        if (inLiveViewersText && inLiveViewersText.value !== cleanTxt) {
+            inLiveViewersText.value = cleanTxt;
+        }
+        if (txtLiveViewers) txtLiveViewers.textContent = cleanTxt;
+        if (liveDispViewers) liveDispViewers.textContent = cleanTxt;
+        if (liveLeftLiveViewers) {
+            const suffix = isSimp ? '人在线' : '人在線';
+            liveLeftLiveViewers.textContent = `${cleanTxt}${suffix}`;
+        }
+        if (syncSliderVal !== null && inLiveViewers) {
+            inLiveViewers.value = String(syncSliderVal);
+        }
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+    }
+
+    function applyLiveHostLikesDisplay(dispStr) {
+        const cleanTxt = String(dispStr || '25.6萬').replace(/(本场点赞|本場點讚)$/, '').trim() || '25.6萬';
+        if (inLiveHostId && inLiveHostId.value !== cleanTxt) {
+            inLiveHostId.value = cleanTxt;
+        }
+        if (liveDispHostId) liveDispHostId.textContent = cleanTxt;
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+    }
+
+    function applyLiveHostNameDisplay(nameStr) {
+        const cleanTxt = String(nameStr || '小王小王').trim() || '小王小王';
+        if (inLiveHostName && inLiveHostName.value !== cleanTxt) {
+            inLiveHostName.value = cleanTxt;
+        }
+        if (liveDispHostName) liveDispHostName.textContent = cleanTxt;
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+    }
+
+    function randomizeLiveViewersCount() {
+        const { numVal, dispTxt } = generateRandom1kTo2M();
+        applyLiveViewersDisplay(dispTxt, numVal);
+        window.showToast(`🔥 在線人數已隨機為：${dispTxt}`);
+    }
+
+    // 通用绑定器：单击触发随机（1000~200万），双击直接在手机画面原地弹出内联输入框修改文字
+    function bindLiveClickRandAndDblEdit(triggerEl, targetTextEl, getValFn, setValFn, singleClickRandFn, inputWidthPx = 58) {
+        if (!triggerEl || !targetTextEl) return;
+        let clickTimer = null;
+
+        triggerEl.addEventListener('click', (e) => {
             e.stopPropagation();
-            const rndBtn = document.getElementById('btn-random-author-avatar');
-            if (rndBtn) rndBtn.click();
+            if (triggerEl.querySelector('.live-inline-edit-input')) return;
+            if (clickTimer) clearTimeout(clickTimer);
+            clickTimer = setTimeout(() => {
+                clickTimer = null;
+                if (!triggerEl.querySelector('.live-inline-edit-input')) {
+                    singleClickRandFn();
+                }
+            }, 210);
         });
-        liveHostAvatarWrap.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
+
+        triggerEl.addEventListener('dblclick', (e) => {
             e.stopPropagation();
-            const up = document.getElementById('author-avatar-uploader');
-            if (up) up.click();
+            e.preventDefault();
+            if (clickTimer) {
+                clearTimeout(clickTimer);
+                clickTimer = null;
+            }
+            if (triggerEl.querySelector('.live-inline-edit-input')) return;
+
+            const curVal = getValFn();
+            const inp = document.createElement('input');
+            inp.type = 'text';
+            inp.className = 'live-inline-edit-input';
+            inp.value = curVal;
+            inp.style.setProperty('width', inputWidthPx + 'px', 'important');
+
+            const prevDisplay = targetTextEl.style.display;
+            triggerEl.classList.add('is-editing-inline');
+            targetTextEl.style.display = 'none';
+            targetTextEl.parentNode.insertBefore(inp, targetTextEl);
+            inp.focus();
+            inp.select();
+
+            let finished = false;
+            const commit = (save) => {
+                if (finished) return;
+                finished = true;
+                const nextVal = inp.value.trim();
+                if (inp.parentNode) inp.parentNode.removeChild(inp);
+                triggerEl.classList.remove('is-editing-inline');
+                targetTextEl.style.display = prevDisplay || '';
+                if (save && nextVal) {
+                    setValFn(nextVal);
+                }
+            };
+
+            inp.addEventListener('click', (ev) => ev.stopPropagation());
+            inp.addEventListener('dblclick', (ev) => ev.stopPropagation());
+            inp.addEventListener('keydown', (ev) => {
+                ev.stopPropagation();
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    commit(true);
+                } else if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    commit(false);
+                }
+            });
+            inp.addEventListener('blur', () => commit(true));
         });
     }
+
+    if (inLiveViewersText) {
+        inLiveViewersText.addEventListener('input', () => {
+            const raw = inLiveViewersText.value.trim() || '10.2萬';
+            applyLiveViewersDisplay(raw, null);
+        });
+    }
+    if (inLiveViewers) {
+        inLiveViewers.addEventListener('input', () => {
+            const val = parseInt(inLiveViewers.value, 10) || 102000;
+            const txt = formatViewerNumberText(val);
+            applyLiveViewersDisplay(txt, null);
+        });
+    }
+    if (btnLiveRandViewers) btnLiveRandViewers.addEventListener('click', (e) => { e.preventDefault(); randomizeLiveViewersCount(); });
+    if (btnLiveRandViewersBtn) btnLiveRandViewersBtn.addEventListener('click', randomizeLiveViewersCount);
+
+    // 绑定画面右上角在线人数胶囊 & 左上角 LIVE 在线人数胶囊：单击随机(1000~200万)，双击原地编辑
+    bindLiveClickRandAndDblEdit(
+        liveViewerPillTop,
+        liveDispViewers,
+        () => (liveDispViewers ? liveDispViewers.textContent.trim() : '10.2萬'),
+        (v) => {
+            markFieldUserModified('in-live-viewers-text');
+            markFieldUserModified('in-live-viewers');
+            applyLiveViewersDisplay(v, null);
+            window.showToast(`✅ 在線人數已修改為：${v}`);
+        },
+        randomizeLiveViewersCount,
+        54
+    );
+    bindLiveClickRandAndDblEdit(
+        liveLeftLivePill,
+        liveLeftLiveViewers,
+        () => (liveDispViewers ? liveDispViewers.textContent.trim() : '10.2萬'),
+        (v) => {
+            markFieldUserModified('in-live-viewers-text');
+            markFieldUserModified('in-live-viewers');
+            applyLiveViewersDisplay(v, null);
+            window.showToast(`✅ 在線人數已修改為：${v}`);
+        },
+        randomizeLiveViewersCount,
+        56
+    );
 
     let liveHeartTimer = null;
     let liveChatRollTimer = null;
+    let liveJoinTickerTimer = null;
+    let liveGiftComboTimer = null;
+    let liveGiftComboBounceTimer = null;
+    let liveHeaderFlipTimer = null;
     let liveFlyDmRaf = null;
     let liveDmVisible = true;
     let liveChatCursor = 0;
+    let liveJoinCursor = 0;
+    let liveRollTickCount = 0;
     let liveFlyParticles = [];
+    let lastLiveVideoSyncTime = -1;
+
+    // ★ 自愈式检测当前是否处于直播间：若 #laya-live-room-overlay 正在显示但 renderTarget 的 dy-live-open 类意外丢失，立即自动补回，确保评论/礼物/点赞动画永不假死！
+    function isLiveRoomOpenNow() {
+        if (!renderTarget || !renderTarget.classList.contains('mode-mobile-port')) return false;
+        const overlayVisible = !!(liveOverlayEl && liveOverlayEl.style.display === 'flex');
+        if (overlayVisible && !renderTarget.classList.contains('dy-live-open')) {
+            renderTarget.classList.add('dy-live-open');
+        }
+        return renderTarget.classList.contains('dy-live-open') || overlayVisible;
+    }
+
+    const defaultLiveChatLines = [
+        '溫哥華老陳Jason：剛下班打開手機就刷到開播，今天這畫面清晰度看著真舒服👍',
+        '多倫多阿豪 來了',
+        '洛杉磯凱哥：哈哈哈哈剛才那一下差點把我看樂了，這反應速度也是沒誰了😂',
+        '悉尼老林：在這邊用WiFi看一點都不卡，主播今天狀態看著挺精神的',
+        '吉隆坡建豪 來了',
+        '灣區工程師阿哲：👍',
+        '台北信義區老吳：這套衣服搭得挺順眼的，平時自己挑的還是朋友幫忙選的👀',
+        '紐約法拉盛強哥：剛跟幾個朋友吃完宵夜回來，正好泡杯茶蹲直播間聽一會兒☕',
+        '新加坡裕廊阿明 來了',
+        '墨爾本小鹿Chloe：笑起來挺好看的，講話聲音聽著也很自然舒服😊',
+        '西雅圖老張Marcus：666這波操作確實穩，剛點進來就趕上最精彩的一段',
+        '香港九龍阿峰：主播這是幾點開播的呀，感覺今天直播間裡老熟人挺多的',
+        '倫敦留學阿宇：👏',
+        '奧克蘭老鄭：剛才背景音樂配得挺好聽的，有沒有懂行的老哥知道是什麼歌😄',
+        '東京新宿阿健 來了',
+        '休斯頓老劉：哈哈哈評論區老哥們太有才了，看彈幕比看電視還有意思🤣',
+        '檳城老街阿榮：這角度拍出來光線剛剛好，看著特別真實一點都不假',
+        '曼谷阿威Kevin：平時這個點正好在休息，每次刷到都會留著聽十幾分鐘💪',
+        '溫哥華リッチモンド林姐：今天這髮型挺適合你的，比上次那個看著更顯年輕😘',
+        '芝加哥老周：剛給身邊朋友也分享了一下，大家都在問這是哪個直播間',
+        '布里斯班阿翔 來了',
+        '舊金山老趙Alex：真的假的，剛才那個細節要不是彈幕提醒我差點沒注意看😲',
+        '台中逢甲阿宏：老粉前排打個卡，今天這場節奏把控得確實很不錯👌',
+        '多倫多世嘉堡老唐：順手點了幾十個讚支持一下，主播慢慢聊不用著急🌹',
+        '吉隆坡阿杰Eric：看著挺接地氣的沒有那些花裡胡哨的套路，果斷點關注了❤️'
+    ];
+    const presetLevels = [19, 12, 26, 25, 21, 16, 29, 24, 18, 33, 28, 31, 15, 22, 36];
+    const presetFanLevels = [10, 12, 8, 15, 9, 11, 16, 14, 6, 18, 13, 10, 7, 19, 11];
+    const fallbackNicknames = [
+        '溫哥華老陳', '多倫多志豪', '洛杉磯凱哥', '灣區工程師阿哲', '悉尼老林', '墨爾本阿翔',
+        '吉隆坡建強', '新加坡裕廊老吳', '台北大安阿宏', '香港銅鑼灣強哥', '紐約法拉盛老劉', '西雅圖Marcus',
+        '休斯頓老周', '倫敦阿宇', '東京池袋阿健', '奧克蘭老鄭', '溫哥華Amy', '多倫多Chloe',
+        '檳城老街阿榮', '芝加哥Alex', '布里斯班David', '舊金山老趙', '曼谷阿威', '台中阿博'
+    ];
+
+    // ★ 将逗号/分号分隔或挤在一行的弹幕文本自动拆分为「每行一条」
+    function splitDanmakuTextToMultiline(rawStr) {
+        const cleaned = String(rawStr || '')
+            .trim()
+            .replace(/^【+/, '')
+            .replace(/】+$/, '');
+        if (!cleaned) return defaultLiveChatLines.slice();
+
+        const rawLines = cleaned.split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
+        const resultLines = [];
+
+        rawLines.forEach(line => {
+            // 若单行内包含多个逗号分隔的短句（例如旧版「前排！, 主播好漂亮, 這首歌絕了...」），自动按逗号拆分为多行
+            const hasColon = line.includes('：') || line.includes(':');
+            const commaParts = line.split(/\s*[,，、;；]\s*/).map(s => s.trim()).filter(Boolean);
+            if (!hasColon && commaParts.length >= 2) {
+                commaParts.forEach(p => resultLines.push(p));
+            } else if (hasColon && commaParts.length >= 4) {
+                commaParts.forEach(p => resultLines.push(p));
+            } else {
+                resultLines.push(line);
+            }
+        });
+
+        return resultLines.length > 0 ? resultLines : defaultLiveChatLines.slice();
+    }
+
+    function normalizeLiveDanmakuTextarea(updateDom = true) {
+        if (!inLiveDanmakuList) return defaultLiveChatLines.slice();
+        const lines = splitDanmakuTextToMultiline(inLiveDanmakuList.value);
+        const joined = lines.join('\n');
+        if (updateDom && inLiveDanmakuList.value !== joined) {
+            inLiveDanmakuList.value = joined;
+        }
+        return lines;
+    }
+
+    // ★ 彩虹/彩色用户名色板（普通无牌观众采用清爽浅蓝/青白昵称，带牌老粉/大哥采用炫彩或彩虹名，100% 兼容截图与视频导出）
+    const RAINBOW_CHAR_COLORS = ['#ff6b9d', '#fbbf24', '#34d399', '#60a5fa', '#c084fc', '#f472b6', '#38bdf8'];
+    const COLORFUL_NICK_PALETTE = ['#60a5fa', '#c084fc', '#f472b6', '#34d399', '#fbbf24', '#38bdf8', '#a78bfa'];
+    const PLAIN_VIEWER_NICK_PALETTE = ['#93c5fd', '#7dd3fc', '#a5b4fc', '#bae6fd', '#cbd5e1'];
+
+    function buildColorfulNickHtml(nickStr, rowIdx, isJoinRow = false, hasBadges = true) {
+        const useRainbow = !swLiveRainbowNick || swLiveRainbowNick.checked;
+        const clean = String(nickStr || '');
+        const colonSuffix = isJoinRow ? '' : '：';
+        if (!useRainbow) {
+            return `<span class="live-chat-nick">${escapeHtmlSafe(clean)}${colonSuffix}</span>`;
+        }
+        // 普通无灯牌/无等级观众（或「名字 来了」进场行）：采用抖音原版清爽浅蓝/淡青色系昵称，自然真实不花哨
+        if (!hasBadges || isJoinRow) {
+            const plainCol = PLAIN_VIEWER_NICK_PALETTE[rowIdx % PLAIN_VIEWER_NICK_PALETTE.length];
+            return `<span class="live-chat-nick" style="color:${plainCol};">${escapeHtmlSafe(clean)}${colonSuffix}</span>`;
+        }
+        // 带等级牌/粉丝灯牌的活跃老粉与榜上大哥：交替使用逐字彩虹渐变色或高饱和彩名
+        if (rowIdx % 2 === 0 && clean.length >= 2) {
+            const chars = Array.from(clean);
+            const spans = chars.map((ch, cIdx) => {
+                const col = RAINBOW_CHAR_COLORS[(rowIdx + cIdx) % RAINBOW_CHAR_COLORS.length];
+                return `<span style="color:${col};">${escapeHtmlSafe(ch)}</span>`;
+            }).join('');
+            return `<span class="live-chat-nick">${spans}${colonSuffix ? `<span style="color:#cbd5e1;">${colonSuffix}</span>` : ''}</span>`;
+        }
+        const solidCol = COLORFUL_NICK_PALETTE[rowIdx % COLORFUL_NICK_PALETTE.length];
+        return `<span class="live-chat-nick" style="color:${solidCol};">${escapeHtmlSafe(clean)}${colonSuffix}</span>`;
+    }
+
+    // ★ 独立高频进场观众池（85%+ 海外华人男性唯一昵称，约 70% 为无灯牌普通路人观众，约 30% 带单蓝牌等级）
+    const liveJoinViewerPool = [
+        { lv: 0,  fan: 0, nick: '溫哥華列治文老陳' },
+        { lv: 0,  fan: 0, nick: '多倫多萬錦阿豪' },
+        { lv: 17, fan: 0, nick: '洛杉磯聖蓋博凱哥' },
+        { lv: 0,  fan: 0, nick: '悉尼車士活老林' },
+        { lv: 0,  fan: 0, nick: '吉隆坡武吉免登阿強' },
+        { lv: 25, fan: 0, nick: '灣區工程師Jason' },
+        { lv: 0,  fan: 0, nick: '新加坡裕廊西老吳' },
+        { lv: 0,  fan: 0, nick: '紐約法拉盛阿峰' },
+        { lv: 18, fan: 0, nick: '台北內湖阿哲' },
+        { lv: 0,  fan: 0, nick: '墨爾本BoxHill阿翔' },
+        { lv: 0,  fan: 0, nick: '西雅圖貝爾維尤老張' },
+        { lv: 21, fan: 0, nick: '香港旺角明哥' },
+        { lv: 0,  fan: 0, nick: '休斯頓糖城老劉' },
+        { lv: 0,  fan: 0, nick: '溫哥華小鹿Chloe' },
+        { lv: 14, fan: 0, nick: '檳城喬治市阿榮' },
+        { lv: 0,  fan: 0, nick: '東京新宿阿健' },
+        { lv: 0,  fan: 0, nick: '奧克蘭北岸老鄭' },
+        { lv: 29, fan: 0, nick: '芝加哥唐人街周哥' },
+        { lv: 0,  fan: 0, nick: '多倫多欣怡Vivian' },
+        { lv: 0,  fan: 0, nick: '布里斯班南岸阿威' },
+        { lv: 22, fan: 0, nick: '舊金山日落區老趙' },
+        { lv: 0,  fan: 0, nick: '台中西屯阿宏' },
+        { lv: 0,  fan: 0, nick: '曼谷輝煌區Kevin' },
+        { lv: 36, fan: 0, nick: '溫哥華榜一豪哥' }
+    ];
 
     function parseLiveDanmakuTexts() {
-        const raw = inLiveDanmakuList ? inLiveDanmakuList.value : '';
-        const list = raw
-            .split(/[,，\n\r]+/)
-            .map(s => s.trim())
-            .filter(Boolean);
-        return list.length > 0
-            ? list
-            : ['前排！', '主播好漂亮', '這首歌絕了', '666', '哈哈哈哈', '關注了', '蹲一個歌單', '已關注 比心', '主播聲音也太好聽了'];
+        if (!inLiveDanmakuList) return defaultLiveChatLines;
+        const list = splitDanmakuTextToMultiline(inLiveDanmakuList.value);
+        return list.length > 0 ? list : defaultLiveChatLines;
     }
 
     function getLiveDmColor() {
-        return (inLiveDmColor && inLiveDmColor.value) ? inLiveDmColor.value : '#f472b6';
+        return (inLiveDmColor && inLiveDmColor.value) ? inLiveDmColor.value : '#ffffff';
     }
 
     function getLiveDmSpeedVal() {
         const v = inLiveDmSpeed ? parseInt(inLiveDmSpeed.value, 10) : 5;
-        return Number.isNaN(v) ? 5 : Math.min(10, Math.max(1, v));
+        return Number.isNaN(v) ? 5 : Math.min(10, Math.max(0, v));
     }
 
-    // 渲染左下角公屏滚动聊天列表（固定展示最新 5 条）
+    // ★ 0~10 档直播间评论滚动间隔映射表（单位 ms）：
+    // 0档=静止不动(0ms)，1档(超级慢)=12000ms(12秒/条)，2档(极慢)=7000ms(7秒/条)，3档(慢速)=4000ms(4秒/条)，4档(舒缓)=2500ms，5档(标准)=1500ms，6档=950ms，7档=580ms，8档=350ms，9档=200ms，10档=110ms
+    const LIVE_DM_SPEED_INTERVAL_MAP = [0, 12000, 7000, 4000, 2500, 1500, 950, 580, 350, 200, 110];
+    const LIVE_JOIN_SPEED_INTERVAL_MAP = [0, 15000, 9000, 5500, 3500, 2200, 1400, 900, 580, 380, 240];
+
+    function getLiveDmIntervalMs(speedLv) {
+        const lv = Math.min(10, Math.max(0, Number.isNaN(parseInt(speedLv, 10)) ? 5 : parseInt(speedLv, 10)));
+        if (lv === 0) return 0;
+        return LIVE_DM_SPEED_INTERVAL_MAP[lv] || 1500;
+    }
+
+    function getLiveJoinIntervalMs(speedLv) {
+        const lv = Math.min(10, Math.max(0, Number.isNaN(parseInt(speedLv, 10)) ? 5 : parseInt(speedLv, 10)));
+        if (lv === 0) return 0;
+        return LIVE_JOIN_SPEED_INTERVAL_MAP[lv] || 2200;
+    }
+
+    function formatLiveDmSpeedLabel(speedLv) {
+        const lv = Math.min(10, Math.max(0, Number.isNaN(parseInt(speedLv, 10)) ? 5 : parseInt(speedLv, 10)));
+        if (lv === 0) return '0档 (⏸️ 静止不动)';
+        const ms = getLiveDmIntervalMs(lv);
+        if (ms >= 1000) {
+            const sec = (ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1);
+            const slowTag = lv === 1 ? '🐢超级慢' : (lv === 2 ? '🐢极慢' : (lv === 3 ? '慢速' : (lv === 4 ? '舒缓' : '标准')));
+            return `${lv}档 (${slowTag}·${sec}秒/条)`;
+        }
+        const perSec = (1000 / ms).toFixed(1).replace(/\.0$/, '');
+        const fastTag = lv <= 6 ? '轻快' : (lv <= 8 ? '热闹刷屏' : '万人狂刷');
+        return `${lv}档 (${fastTag}·${perSec}条/秒)`;
+    }
+
+    function getLiveHeartDensityVal() {
+        const v = inLiveHeartDensity ? parseInt(inLiveHeartDensity.value, 10) : 5;
+        return Number.isNaN(v) ? 5 : Math.min(10, Math.max(0, v));
+    }
+
+    function escapeHtmlSafe(str) {
+        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // ★ 1:1 复刻抖音实拍视频的「蓝紫财富等级胶囊牌」与「橙粉粉丝团勋章牌」（采用高清矢量 SVG，绝不用假的 💎 和 🏅 Emoji）
+    const DOUYIN_LV_STAR_DIAMOND_SVG = `<svg class="live-lv-svg" width="9" height="9" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><polygon points="8,1.2 13.8,5.2 11.6,14.2 4.4,14.2 2.2,5.2" fill="#e0f2fe" fill-opacity="0.95"/><polygon points="8,1.2 13.8,5.2 8,6.8 2.2,5.2" fill="#ffffff"/><polygon points="2.2,5.2 8,6.8 4.4,14.2" fill="#bae6fd"/><polygon points="13.8,5.2 11.6,14.2 8,6.8" fill="#7dd3fc"/><polygon points="8,3.2 9.4,6.4 12.6,7.8 9.4,9.2 8,12.4 6.6,9.2 3.4,7.8 6.6,6.4" fill="#ffffff"/></svg>`;
+    const DOUYIN_FAN_HEART_WING_SVG = `<svg class="live-fan-svg" width="9" height="9" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 13.8C8 13.8 2.2 10.1 2.2 5.9C2.2 3.9 3.8 2.4 5.6 2.4C6.7 2.4 7.6 3 8 3.8C8.4 3 9.3 2.4 10.4 2.4C12.2 2.4 13.8 3.9 13.8 5.9C13.8 10.1 8 13.8 8 13.8Z" fill="#fff7ed"/><path d="M8 4.3L9.05 6.45L11.4 6.8L9.7 8.45L10.1 10.8L8 9.7L5.9 10.8L6.3 8.45L4.6 6.8L6.95 6.45L8 4.3Z" fill="#f97316"/></svg>`;
+
+    function buildLiveLvBadgeHtml(lv) {
+        const n = parseInt(lv, 10) || 0;
+        if (n <= 0) return '';
+        const tierCls = n <= 15 ? 'lv-tier-1' : (n <= 29 ? 'lv-tier-2' : 'lv-tier-3');
+        return `<span class="live-lv-badge ${tierCls}">${DOUYIN_LV_STAR_DIAMOND_SVG}<span>${n}</span></span>`;
+    }
+
+    function buildLiveFanBadgeHtml(fanLv) {
+        const n = parseInt(fanLv, 10) || 0;
+        if (n <= 0) return '';
+        return `<span class="live-fan-badge">${DOUYIN_FAN_HEART_WING_SVG}<span>${n}</span></span>`;
+    }
+
+    // 渲染底部独立高频进场通道（#live-join-ticker-row，1:1 还原抖音实拍视频底部「💎17 足弟 来了」单蓝牌简洁样式）
+    function renderLiveJoinTicker(advance = false) {
+        if (!liveJoinTickerRow) return;
+        if (advance) {
+            liveJoinCursor = (liveJoinCursor + 1) % liveJoinViewerPool.length;
+        }
+        const v = liveJoinViewerPool[liveJoinCursor % liveJoinViewerPool.length];
+        const lvBadgeHtml = buildLiveLvBadgeHtml(v.lv);
+        const isSimp = window.__currentLangMode === 'simp';
+        const joinTxt = isSimp ? '来了' : '來了';
+        liveJoinTickerRow.innerHTML = `<div class="live-join-pill">${lvBadgeHtml}<span class="live-chat-nick">${escapeHtmlSafe(v.nick)}</span><span class="live-chat-msg is-join"> ${joinTxt}</span></div>`;
+    }
+
+    // ★ 四、渲染滚动弹幕列表：
+    // 1) 真实还原直播间观众构成：约 60% 观众名字前面没有任何灯牌和等级（纯「名字：文案」或纯「名字 来了」），约 20% 仅带单蓝牌，约 20% 老粉带双牌，房管「管」字牌极少出现；
+    // 2) 支持「名字 来了」（无冒号）进场行与「名字：文案」评论行混合滚动；
+    // 3) 双击画面上任意一条弹幕（.live-chat-bubble），自动暂停滚动并原地弹出全能编辑条，可单独修改这条弹幕的：蓝牌等级、橙牌粉丝等级、是否带「管」字牌、发言人昵称、弹幕文字！
+    let liveEditingDmIdx = null;
+
+    function getDefaultBadgeProfileForRow(seedIdx, isJoinRow = false) {
+        const idx = Math.abs(parseInt(seedIdx, 10) || 0);
+        if (isJoinRow) {
+            // 「名字 来了」进场行：约 75% 完全无灯牌无等级（纯「名字 来了」），仅 25% 带单个蓝牌
+            if (idx % 4 === 2) {
+                return { lv: presetLevels[idx % presetLevels.length], fanLv: 0, isAdmin: false };
+            }
+            return { lv: 0, fanLv: 0, isAdmin: false };
+        }
+        const slot = idx % 10;
+        // 60% 的普通观众 (slot 0, 2, 4, 5, 7, 9)：名字前面没有任何灯牌和等级，只有「名字：文案」
+        if (slot === 0 || slot === 2 || slot === 4 || slot === 5 || slot === 7 || slot === 9) {
+            return { lv: 0, fanLv: 0, isAdmin: false };
+        }
+        // 20% 的观众 (slot 1, 6)：仅带单个蓝紫财富等级牌
+        if (slot === 1 || slot === 6) {
+            return { lv: presetLevels[idx % presetLevels.length], fanLv: 0, isAdmin: false };
+        }
+        // 10% 的观众 (slot 3)：仅带单个橙色粉丝团灯牌
+        if (slot === 3) {
+            return { lv: 0, fanLv: presetFanLevels[idx % presetFanLevels.length], isAdmin: false };
+        }
+        // 10% 的核心老粉/房管 (slot 8)：同时带蓝牌+粉丝牌，其中每 20 条仅 1 条带红「管」字牌
+        return {
+            lv: presetLevels[idx % presetLevels.length],
+            fanLv: presetFanLevels[idx % presetFanLevels.length],
+            isAdmin: (idx % 20 === 8)
+        };
+    }
+
+    function parseSingleLiveDanmakuRow(rawLine, globalIdx) {
+        let rest = String(rawLine || '').trim();
+        let hasCustomMeta = false;
+        let customLv = 0;
+        let customFanLv = 0;
+        let customAdmin = false;
+
+        // 解析行首可选自定义徽章标签，如：[Lv26|粉12|管] 或 [26|0|無管] 或 [管] 或 [無管]
+        const metaMatch = rest.match(/^\[([^\]]+)\]\s*/);
+        if (metaMatch) {
+            const tagBody = metaMatch[1].trim();
+            if (/^(Lv\d+|\d+|粉\d+|管|房管|無管|无管|-管|\|)+$/i.test(tagBody)) {
+                hasCustomMeta = true;
+                rest = rest.slice(metaMatch[0].length).trim();
+                const parts = tagBody.split('|').map(s => s.trim()).filter(Boolean);
+                parts.forEach((p, idx) => {
+                    if (/^Lv(\d+)$/i.test(p)) {
+                        customLv = parseInt(RegExp.$1, 10) || 0;
+                    } else if (/^粉(\d+)$/i.test(p)) {
+                        customFanLv = parseInt(RegExp.$1, 10) || 0;
+                    } else if (/^\d+$/.test(p)) {
+                        if (idx === 0) customLv = parseInt(p, 10) || 0;
+                        else if (idx === 1) customFanLv = parseInt(p, 10) || 0;
+                    } else if (p === '管' || p === '房管') {
+                        customAdmin = true;
+                    } else if (p === '無管' || p === '无管' || p === '-管') {
+                        customAdmin = false;
+                    }
+                });
+            }
+        }
+
+        const isSimp = window.__currentLangMode === 'simp';
+        const defaultJoinWord = isSimp ? '来了' : '來了';
+        let nickPart = '';
+        let msg = '';
+        let isJoinRow = false;
+
+        // 识别「名字 来了 / 名字 來了 / 名字：来了」进场行格式（展示为无冒号的「名字 来了」）
+        const joinSpaceMatch = rest.match(/^([^\s:：]+)\s+(來了|来了|進入直播間|进入直播间)[！!~～]*$/);
+        const colonIdx = rest.indexOf('：') !== -1 ? rest.indexOf('：') : rest.indexOf(':');
+
+        if (joinSpaceMatch) {
+            nickPart = joinSpaceMatch[1].trim();
+            msg = defaultJoinWord;
+            isJoinRow = true;
+        } else if (/^(來了|来了)[！!~～]*$/.test(rest)) {
+            nickPart = fallbackNicknames[globalIdx % fallbackNicknames.length];
+            msg = defaultJoinWord;
+            isJoinRow = true;
+        } else if (colonIdx > 0) {
+            nickPart = rest.slice(0, colonIdx).trim();
+            msg = rest.slice(colonIdx + 1).trim();
+            if (/^(來了|来了|進入直播間|进入直播间)[！!~～]*$/.test(msg)) {
+                msg = defaultJoinWord;
+                isJoinRow = true;
+            }
+        } else {
+            nickPart = fallbackNicknames[globalIdx % fallbackNicknames.length];
+            msg = rest;
+        }
+        nickPart = nickPart.replace(/\s*\[💜[^\]]+\]\s*/g, '').replace(/^\[主播\]\s*/, '').trim() || fallbackNicknames[globalIdx % fallbackNicknames.length];
+        if (typeof window.__sanitizeDanmakuAllowedEmojisOnly === 'function') {
+            nickPart = window.__sanitizeDanmakuAllowedEmojisOnly(nickPart, true) || fallbackNicknames[globalIdx % fallbackNicknames.length];
+            if (!isJoinRow) {
+                msg = window.__sanitizeDanmakuAllowedEmojisOnly(msg, false) || '666';
+            }
+        }
+
+        const defBadge = getDefaultBadgeProfileForRow(globalIdx, isJoinRow);
+        const lv = hasCustomMeta ? customLv : defBadge.lv;
+        const fanLv = hasCustomMeta ? customFanLv : defBadge.fanLv;
+        const isAdmin = hasCustomMeta ? customAdmin : defBadge.isAdmin;
+
+        return { lv, fanLv, isAdmin, nickPart, msg, isJoinRow };
+    }
+
+    function formatSingleLiveDanmakuRow(lv, fanLv, isAdmin, nickPart, msg, globalIdx) {
+        const cleanNick = String(nickPart || '').trim() || fallbackNicknames[globalIdx % fallbackNicknames.length];
+        const cleanMsg = String(msg || '').trim() || '666';
+        const isJoinRow = /^(來了|来了|進入直播間|进入直播间)[！!~～]*$/.test(cleanMsg);
+        const defBadge = getDefaultBadgeProfileForRow(globalIdx, isJoinRow);
+        const bodyText = isJoinRow ? `${cleanNick} ${cleanMsg}` : `${cleanNick}：${cleanMsg}`;
+
+        // 若等级与房管均与默认一致，则保持最干净的「昵称：内容」或「昵称 来了」；若用户自定义了等级或开关了「管」，则写入行首标签持久化保存
+        if (lv === defBadge.lv && fanLv === defBadge.fanLv && isAdmin === defBadge.isAdmin) {
+            return bodyText;
+        }
+        const adminToken = isAdmin ? '管' : '無管';
+        return `[Lv${Math.max(0, lv)}|粉${Math.max(0, fanLv)}|${adminToken}] ${bodyText}`;
+    }
+
+    function updateSingleLiveDanmakuLineInTextarea(globalIdx, newFormattedLine) {
+        const allLines = parseLiveDanmakuTexts();
+        if (globalIdx >= 0 && globalIdx < allLines.length) {
+            allLines[globalIdx] = newFormattedLine;
+            if (inLiveDanmakuList) {
+                inLiveDanmakuList.value = allLines.join('\n');
+            }
+            if (!window.__isRestoringStorage) {
+                if (typeof markFieldUserModified === 'function') markFieldUserModified('in-live-danmaku-list');
+                if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            }
+        }
+    }
+
+    function getLiveMaxRowsVal() {
+        const v = inLiveDmMaxRows ? parseInt(inLiveDmMaxRows.value, 10) : 5;
+        return Number.isNaN(v) ? 5 : Math.min(12, Math.max(2, v));
+    }
+
+    function getLiveDmFontScalePct() {
+        const v = inLiveDmScale ? parseInt(inLiveDmScale.value, 10) : 100;
+        return Number.isNaN(v) ? 100 : Math.min(260, Math.max(60, v));
+    }
+
+    function getLiveDmBoxScalePct() {
+        const v = inLiveDmBoxScale ? parseInt(inLiveDmBoxScale.value, 10) : 100;
+        return Number.isNaN(v) ? 100 : Math.min(180, Math.max(70, v));
+    }
+
+    function applyLiveDmScaleAndArea(triggerRender = false) {
+        const clampedFontScale = getLiveDmFontScalePct();
+        const fontScaleRatio = (clampedFontScale / 100).toFixed(2);
+
+        const clampedBoxScale = getLiveDmBoxScalePct();
+        const boxScaleRatio = (clampedBoxScale / 100).toFixed(2);
+
+        const widthPct = inLiveDmAreaWidth ? (parseInt(inLiveDmAreaWidth.value, 10) || 93) : 93;
+        const clampedWidth = Math.min(100, Math.max(45, widthPct));
+        const maxRows = getLiveMaxRowsVal();
+
+        if (liveChatScrollBox) {
+            liveChatScrollBox.style.setProperty('--live-dm-font-scale', fontScaleRatio);
+            liveChatScrollBox.style.setProperty('--live-dm-box-scale', boxScaleRatio);
+            liveChatScrollBox.style.setProperty('--live-dm-scale', fontScaleRatio);
+            liveChatScrollBox.style.setProperty('--live-dm-width', `${clampedWidth}%`);
+        }
+        if (txtLiveDmScale) {
+            const desc = clampedFontScale < 95 ? '偏小' : (clampedFontScale <= 105 ? '标准' : (clampedFontScale <= 145 ? '放大' : '超大字'));
+            txtLiveDmScale.textContent = `${clampedFontScale}% (${desc})`;
+        }
+        const onstageFontEl = document.getElementById('txt-live-onstage-font');
+        if (onstageFontEl) {
+            onstageFontEl.textContent = `字${clampedFontScale}%`;
+        }
+        if (txtLiveDmArea) {
+            txtLiveDmArea.textContent = `宽${clampedWidth}% · ${maxRows}行 · 框${clampedBoxScale}%`;
+        }
+        const onstageAreaEl = document.getElementById('txt-live-onstage-area');
+        if (onstageAreaEl) {
+            onstageAreaEl.textContent = `${clampedWidth}%·${maxRows}行`;
+        }
+        if (triggerRender) {
+            renderLiveChatBubbles(false);
+        }
+    }
+
     function renderLiveChatBubbles(advance = false) {
         if (!liveChatList) return;
-        const allTexts = parseLiveDanmakuTexts();
+        // 若用户正在双击编辑某条弹幕且编辑框仍在 DOM 中，暂停自动滚动刷新；若编辑框已不在 DOM 则自动恢复滚动
+        if (liveEditingDmIdx !== null) {
+            if (liveChatList.querySelector('.live-row-inline-editor')) {
+                if (advance) return;
+            } else {
+                liveEditingDmIdx = null;
+            }
+        }
+
+        const allLines = parseLiveDanmakuTexts();
         if (advance) {
-            liveChatCursor = (liveChatCursor + 1) % allTexts.length;
+            liveRollTickCount++;
+            liveChatCursor = liveRollTickCount % Math.max(1, allLines.length);
         }
-        const count = Math.min(5, allTexts.length);
-        const visibleTexts = [];
+        const userMaxRows = getLiveMaxRowsVal();
+        const maxRows = (liveSysNoticeEl && liveSysNoticeEl.style.display !== 'none') ? Math.max(2, userMaxRows - 1) : userMaxRows;
+        // 始终填满 maxRows 行，即便用户只输入了 1~2 行也能持续向上循环滚动推进
+        const count = Math.max(2, maxRows);
+        const dmTextColor = getLiveDmColor();
+        const showRowPurpleHeart = !!(swLiveDmRowHeart && swLiveDmRowHeart.checked);
+        const rowsHtml = [];
+
         for (let i = 0; i < count; i++) {
-            visibleTexts.push(allTexts[(liveChatCursor + i) % allTexts.length]);
+            const virtualStep = liveRollTickCount + i;
+            const globalIdx = virtualStep % allLines.length;
+            let rawLine = allLines[globalIdx];
+            // 当弹幕总行数较少(<= count)时，用 virtualStep 驱动等级牌与默认昵称轮换，确保视觉上每一行都在持续向上滚动
+            const badgeSeedIdx = allLines.length <= count ? virtualStep : globalIdx;
+
+            // 若当前弹幕池里还没有「某某 来了」进场行，每隔 5 步自然穿插一条无灯牌的「名字 来了」进场提示
+            const hasJoinInPool = allLines.some(l => /(\s|^|：|:)(來了|来了)$/.test(String(l).trim()));
+            if (!hasJoinInPool && (virtualStep % 5 === 3)) {
+                const jViewer = liveJoinViewerPool[virtualStep % liveJoinViewerPool.length];
+                rawLine = `${jViewer.nick} ${window.__currentLangMode === 'simp' ? '来了' : '來了'}`;
+            }
+
+            const { lv, fanLv, isAdmin, nickPart, msg, isJoinRow } = parseSingleLiveDanmakuRow(rawLine, badgeSeedIdx);
+            const hasBadges = (lv > 0 || fanLv > 0 || isAdmin);
+
+            const lvBadgeHtml = buildLiveLvBadgeHtml(lv);
+            const fanBadgeHtml = buildLiveFanBadgeHtml(fanLv);
+            const adminBadgeHtml = isAdmin ? `<span class="live-admin-badge" title="房管標識（雙擊彈幕可開關）">管</span>` : '';
+            const rightHeartHtml = (showRowPurpleHeart && !isJoinRow) ? `<span class="live-row-purple-heart"><svg width="10" height="10" viewBox="0 0 24 24" fill="#c084fc"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></span>` : '';
+
+            const colorfulNickHtml = buildColorfulNickHtml(nickPart, badgeSeedIdx, isJoinRow, hasBadges);
+            const msgContentHtml = isJoinRow
+                ? `<span class="live-chat-msg is-join" style="color:rgba(255,255,255,0.88);"> ${escapeHtmlSafe(msg)}</span>`
+                : `<span class="live-chat-msg" style="color:${dmTextColor};">${escapeHtmlSafe(msg)}</span>`;
+
+            rowsHtml.push(
+                `<div class="live-chat-bubble interactive-elem" data-dm-idx="${globalIdx}" title="雙擊可編輯這條彈幕的所有內容（等級/管字標/暱稱/彈幕文字）">${lvBadgeHtml}${fanBadgeHtml}${adminBadgeHtml}${colorfulNickHtml}${msgContentHtml}${rightHeartHtml}</div>`
+            );
         }
-        const dmColor = getLiveDmColor();
-        liveChatList.innerHTML = visibleTexts.map(txt => {
-            const safeTxt = txt.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            return `<div class="live-chat-bubble"><span style="color:${dmColor}; font-weight:700;">${safeTxt}</span></div>`;
-        }).join('');
+
+        liveChatList.innerHTML = rowsHtml.join('');
+        if (advance) {
+            const curInterval = getLiveDmIntervalMs(getLiveDmSpeedVal());
+            const animMs = Math.min(220, Math.max(45, Math.round(curInterval * 0.78)));
+            liveChatList.style.setProperty('--live-roll-anim-ms', `${animMs}ms`);
+            liveChatList.classList.remove('is-rolling-step');
+            void liveChatList.offsetWidth;
+            liveChatList.classList.add('is-rolling-step');
+        }
     }
 
-    // 初始化/重置中间横向漂浮弹幕粒子
+    // 双击任意一条弹幕气泡 -> 原地展开全能编辑器（可修改蓝牌等级、橙牌等级、是否带「管」字牌、昵称、弹幕文字）
+    if (liveChatList) {
+        liveChatList.addEventListener('dblclick', (e) => {
+            const bubble = e.target.closest('.live-chat-bubble');
+            if (!bubble) return;
+            e.stopPropagation();
+            e.preventDefault();
+
+            const globalIdx = parseInt(bubble.getAttribute('data-dm-idx'), 10);
+            if (Number.isNaN(globalIdx)) return;
+
+            const allLines = parseLiveDanmakuTexts();
+            const rawLine = allLines[globalIdx] || '';
+            const parsed = parseSingleLiveDanmakuRow(rawLine, globalIdx);
+            liveEditingDmIdx = globalIdx;
+
+            let curAdmin = parsed.isAdmin;
+            const editor = document.createElement('div');
+            editor.className = 'live-row-inline-editor';
+            editor.innerHTML = `
+                <span style="font-size:8.5px;color:#c084fc;font-weight:800;">💎</span>
+                <input type="number" class="ed-lv" value="${parsed.lv}" min="0" max="99" title="藍牌財富等級(填0隱藏)" style="width:34px;">
+                <span style="font-size:8.5px;color:#fb923c;font-weight:800;">🏅</span>
+                <input type="number" class="ed-fan" value="${parsed.fanLv}" min="0" max="99" title="橙牌粉絲團等級(填0隱藏)" style="width:34px;">
+                <span class="live-ed-tag-toggle ${curAdmin ? 'is-on' : ''}" title="點擊開關紅色『管』字房管圖標">管</span>
+                <input type="text" class="ed-nick" value="${escapeHtmlSafe(parsed.nickPart)}" placeholder="暱稱" title="發言人暱稱" style="width:66px;">
+                <input type="text" class="ed-msg" value="${escapeHtmlSafe(parsed.msg)}" placeholder="彈幕內容" title="彈幕文字內容" style="flex:1;min-width:85px;">
+                <button type="button" class="live-ed-btn save">✓</button>
+                <button type="button" class="live-ed-btn cancel">✕</button>
+            `;
+
+            bubble.replaceWith(editor);
+
+            const inpLv = editor.querySelector('.ed-lv');
+            const inpFan = editor.querySelector('.ed-fan');
+            const btnAdmin = editor.querySelector('.live-ed-tag-toggle');
+            const inpNick = editor.querySelector('.ed-nick');
+            const inpMsg = editor.querySelector('.ed-msg');
+            const btnSave = editor.querySelector('.live-ed-btn.save');
+            const btnCancel = editor.querySelector('.live-ed-btn.cancel');
+
+            if (btnAdmin) {
+                btnAdmin.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    curAdmin = !curAdmin;
+                    btnAdmin.classList.toggle('is-on', curAdmin);
+                });
+            }
+
+            const finishEdit = (doSave) => {
+                if (liveEditingDmIdx === null) return;
+                liveEditingDmIdx = null;
+                if (doSave) {
+                    const nextLv = Math.max(0, parseInt(inpLv.value, 10) || 0);
+                    const nextFan = Math.max(0, parseInt(inpFan.value, 10) || 0);
+                    const nextNick = inpNick.value.trim() || parsed.nickPart;
+                    const nextMsg = inpMsg.value.trim() || parsed.msg;
+                    const formatted = formatSingleLiveDanmakuRow(nextLv, nextFan, curAdmin, nextNick, nextMsg, globalIdx);
+                    updateSingleLiveDanmakuLineInTextarea(globalIdx, formatted);
+                    window.showToast(`✅ 已更新彈幕：${nextNick}：${nextMsg}`);
+                }
+                renderLiveChatBubbles(false);
+            };
+
+            editor.addEventListener('click', (ev) => ev.stopPropagation());
+            editor.addEventListener('dblclick', (ev) => ev.stopPropagation());
+            editor.querySelectorAll('input').forEach(inp => {
+                inp.addEventListener('keydown', (ev) => {
+                    ev.stopPropagation();
+                    if (ev.key === 'Enter') {
+                        ev.preventDefault();
+                        finishEdit(true);
+                    } else if (ev.key === 'Escape') {
+                        ev.preventDefault();
+                        finishEdit(false);
+                    }
+                });
+            });
+            if (btnSave) btnSave.addEventListener('click', (ev) => { ev.stopPropagation(); finishEdit(true); });
+            if (btnCancel) btnCancel.addEventListener('click', (ev) => { ev.stopPropagation(); finishEdit(false); });
+
+            if (inpMsg) {
+                inpMsg.focus();
+                inpMsg.select();
+            }
+        });
+    }
+
     function initLiveFlyDanmakuParticles() {
         if (!liveFloatingDmStage) return;
         liveFloatingDmStage.innerHTML = '';
         liveFlyParticles = [];
-        if (!liveDmVisible) return;
-
-        const stageW = liveFloatingDmStage.clientWidth || 320;
-        const allTexts = parseLiveDanmakuTexts();
-        const dmColor = getLiveDmColor();
-        const count = Math.min(4, allTexts.length);
-
-        for (let i = 0; i < count; i++) {
-            const txt = allTexts[i % allTexts.length];
-            const el = document.createElement('div');
-            el.className = 'live-fly-dm-item';
-            el.textContent = txt;
-            el.style.color = dmColor;
-            const laneY = 10 + (i % 4) * 38;
-            const startX = stageW * (0.22 + (i * 0.26) % 0.72);
-            el.style.top = laneY + 'px';
-            el.style.left = Math.round(startX) + 'px';
-            liveFloatingDmStage.appendChild(el);
-            liveFlyParticles.push({
-                el,
-                x: startX,
-                y: laneY,
-                textIdx: i % allTexts.length
-            });
-        }
     }
 
-    function stepLiveFlyDanmaku() {
-        if (!renderTarget || !renderTarget.classList.contains('dy-live-open')) {
-            liveFlyDmRaf = null;
-            return;
+    // ★ 二、右侧竖排开心鲜艳表情与彩心混搭飘动动画（内置 Windows 11 Fluent 无黑边高清精灵图 + 矢量彩心，任何系统/设备 100% 零黑边一致渲染）
+    const liveCheerSpriteImgMap = new Map();
+    function getFluentEmojiSpriteUrl(rawEmoji) {
+        const map = window.LIVE_CHEER_EMOJI_SPRITES;
+        if (!map || !rawEmoji) return '';
+        const s = String(rawEmoji).trim();
+        if (map[s]) return map[s];
+        const noVs = s.replace(/\uFE0F/g, '');
+        if (map[noVs]) return map[noVs];
+        const withVs = noVs + '\uFE0F';
+        if (map[withVs]) return map[withVs];
+        for (const k of Object.keys(map)) {
+            if (k.replace(/\uFE0F/g, '') === noVs) return map[k];
         }
-        if (liveDmVisible && liveFloatingDmStage && liveFlyParticles.length > 0) {
-            const stageW = liveFloatingDmStage.clientWidth || 320;
-            const speedLv = getLiveDmSpeedVal();
-            const pxPerFrame = 0.45 + speedLv * 0.22;
-            const allTexts = parseLiveDanmakuTexts();
-            const dmColor = getLiveDmColor();
-
-            liveFlyParticles.forEach((p, idx) => {
-                p.x -= pxPerFrame;
-                const w = p.el.offsetWidth || 72;
-                if (p.x + w < -12) {
-                    p.x = stageW + 16 + (idx % 3) * 28;
-                    p.textIdx = (p.textIdx + liveFlyParticles.length) % allTexts.length;
-                    p.el.textContent = allTexts[p.textIdx];
-                }
-                p.el.style.color = dmColor;
-                p.el.style.left = p.x.toFixed(1) + 'px';
-            });
-        }
-        liveFlyDmRaf = requestAnimationFrame(stepLiveFlyDanmaku);
+        return '';
+    }
+    function getPreloadedFluentEmojiImg(rawEmoji) {
+        const url = getFluentEmojiSpriteUrl(rawEmoji);
+        if (!url) return null;
+        if (liveCheerSpriteImgMap.has(url)) return liveCheerSpriteImgMap.get(url);
+        const img = new Image();
+        img.decoding = 'sync';
+        img.src = url;
+        liveCheerSpriteImgMap.set(url, img);
+        return img;
+    }
+    if (window.LIVE_CHEER_EMOJI_SPRITES) {
+        Object.keys(window.LIVE_CHEER_EMOJI_SPRITES).forEach(k => getPreloadedFluentEmojiImg(k));
     }
 
-    // 右侧点赞飘心粒子生成
-    const heartSymbols = ['❤️', '🩷', '💜', '💖', '✨'];
+    const LIVE_CHEER_FALLBACK_HEART_SVG = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 20.8l-1.35-1.22C5.6 15.02 2.4 12.1 2.4 8.55 2.4 5.65 4.65 3.4 7.55 3.4c1.62 0 3.18.76 4.45 1.98C13.27 4.16 14.83 3.4 16.45 3.4c2.9 0 5.15 2.25 5.15 5.15 0 3.55-3.2 6.47-8.25 11.03L12 20.8z" fill="#ff5e97"/><path d="M7.8 5.6c-1.5 0-2.7 1.1-2.9 2.5" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/></svg>`;
+    const LIVE_CHEER_PARTICLES = [
+        '🎉', '✨', '🥳', '🔥', '😄', '🎊', '🤩',
+        '😍', '🌟', '😆', '💖', '🎈', '🥰', '👍',
+        '⚡', '😎', '🧨', '👏', '💥', '❤️‍🔥',
+        LIVE_CHEER_FALLBACK_HEART_SVG,
+        `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 20.8l-1.35-1.22C5.6 15.02 2.4 12.1 2.4 8.55 2.4 5.65 4.65 3.4 7.55 3.4c1.62 0 3.18.76 4.45 1.98C13.27 4.16 14.83 3.4 16.45 3.4c2.9 0 5.15 2.25 5.15 5.15 0 3.55-3.2 6.47-8.25 11.03L12 20.8z" fill="#a855f7"/><circle cx="17.2" cy="6.8" r="1.5" fill="#fde047"/></svg>`,
+        `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 20.8l-1.35-1.22C5.6 15.02 2.4 12.1 2.4 8.55 2.4 5.65 4.65 3.4 7.55 3.4c1.62 0 3.18.76 4.45 1.98C13.27 4.16 14.83 3.4 16.45 3.4c2.9 0 5.15 2.25 5.15 5.15 0 3.55-3.2 6.47-8.25 11.03L12 20.8z" fill="#fb7185"/><path d="M7.8 5.6c-1.5 0-2.7 1.1-2.9 2.5" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" opacity="0.6"/></svg>`,
+        `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 20.8l-1.35-1.22C5.6 15.02 2.4 12.1 2.4 8.55 2.4 5.65 4.65 3.4 7.55 3.4c1.62 0 3.18.76 4.45 1.98C13.27 4.16 14.83 3.4 16.45 3.4c2.9 0 5.15 2.25 5.15 5.15 0 3.55-3.2 6.47-8.25 11.03L12 20.8z" fill="#ec4899"/><circle cx="17.2" cy="6.8" r="1.4" fill="#fef08a"/></svg>`
+    ];
+    const recentCheerParticleIndices = [];
+    let cheerLaneCycle = 0;
+    let cheerSwayDir = 1;
     function spawnSingleLiveHeart() {
-        if (!liveFloatingHearts || !renderTarget || !renderTarget.classList.contains('dy-live-open')) return;
+        if (!liveFloatingHearts || !isLiveRoomOpenNow()) return;
         const h = document.createElement('span');
         h.className = 'live-heart-particle';
-        h.textContent = heartSymbols[Math.floor(Math.random() * heartSymbols.length)];
-        const hx1 = Math.round((Math.random() - 0.5) * 26);
-        const hx2 = Math.round((Math.random() - 0.5) * 28);
+        let pickIdx = Math.floor(Math.random() * LIVE_CHEER_PARTICLES.length);
+        let guard = 0;
+        while (recentCheerParticleIndices.includes(pickIdx) && guard < 12) {
+            pickIdx = (pickIdx + 1 + Math.floor(Math.random() * 5)) % LIVE_CHEER_PARTICLES.length;
+            guard++;
+        }
+        recentCheerParticleIndices.push(pickIdx);
+        if (recentCheerParticleIndices.length > 5) recentCheerParticleIndices.shift();
+        const item = LIVE_CHEER_PARTICLES[pickIdx];
+        if (item.startsWith('<svg')) {
+            h.innerHTML = item;
+        } else {
+            const spriteUrl = getFluentEmojiSpriteUrl(item);
+            if (spriteUrl) {
+                const img = document.createElement('img');
+                img.className = 'live-cheer-sprite-img';
+                img.src = spriteUrl;
+                img.alt = '';
+                img.draggable = false;
+                h.appendChild(img);
+            } else {
+                h.innerHTML = LIVE_CHEER_FALLBACK_HEART_SVG;
+            }
+        }
+        // 三轨道错峰分布 + 左右交替摆幅，彻底消除相邻表情上下挤压重叠
+        const lane = cheerLaneCycle % 3;
+        cheerLaneCycle++;
+        cheerSwayDir = -cheerSwayDir;
+        const laneRanges = [[4, 13], [24, 35], [14, 23]];
+        const [minR, maxR] = laneRanges[lane];
+        const hright = Math.round(minR + Math.random() * (maxR - minR));
+        const hsize = Math.round(19.5 + Math.random() * 4);
+        const hx1 = Math.round(cheerSwayDir * (5 + Math.random() * 9));
+        const hx2 = Math.round(-cheerSwayDir * (4 + Math.random() * 9));
+        const hrot1 = Math.round(cheerSwayDir * (5 + Math.random() * 9));
+        const hrot2 = Math.round(-cheerSwayDir * (4 + Math.random() * 9));
+        h.style.setProperty('--hright', hright + 'px');
+        h.style.setProperty('--hsize', hsize + 'px');
         h.style.setProperty('--hx1', hx1 + 'px');
         h.style.setProperty('--hx2', hx2 + 'px');
-        h.style.right = Math.round(6 + Math.random() * 14) + 'px';
+        h.style.setProperty('--hrot1', hrot1 + 'deg');
+        h.style.setProperty('--hrot2', hrot2 + 'deg');
         liveFloatingHearts.appendChild(h);
         setTimeout(() => {
             if (h.parentNode) h.parentNode.removeChild(h);
-        }, 2350);
+        }, 2280);
+    }
+
+    function restartLiveHeartTimer() {
+        if (liveHeartTimer) {
+            clearInterval(liveHeartTimer);
+            liveHeartTimer = null;
+        }
+        if (!isLiveRoomOpenNow()) return;
+        if (liveFloatingHearts && liveFloatingHearts.dataset.liveHidden === 'true') return;
+        const density = getLiveHeartDensityVal();
+        if (density <= 0) {
+            if (liveFloatingHearts) liveFloatingHearts.innerHTML = '';
+            return;
+        }
+        const HEART_INTERVAL_MAP = [0, 4500, 2800, 1800, 1150, 720, 540, 400, 290, 210, 155];
+        const intervalMs = HEART_INTERVAL_MAP[density] || 720;
+        spawnSingleLiveHeart();
+        if (density >= 5) {
+            setTimeout(spawnSingleLiveHeart, 340);
+        }
+        liveHeartTimer = setInterval(() => {
+            if (!isLiveRoomOpenNow()) return;
+            if (liveFloatingHearts && liveFloatingHearts.dataset.liveHidden === 'true') return;
+            spawnSingleLiveHeart();
+            if (density >= 8) {
+                setTimeout(spawnSingleLiveHeart, Math.round(intervalMs * 0.5));
+            }
+        }, intervalMs);
+    }
+
+    if (inLiveHeartDensity) {
+        inLiveHeartDensity.addEventListener('input', () => {
+            const d = getLiveHeartDensityVal();
+            const desc = d === 0 ? '⏸️静止关闭' : (d === 1 ? '🐢超级慢' : (d <= 3 ? '轻柔慢速' : (d <= 7 ? '热闹' : '满屏暴击')));
+            if (txtLiveHeartDensity) txtLiveHeartDensity.textContent = `${d} (${desc})`;
+            restartLiveHeartTimer();
+        });
+    }
+
+    // ★ 三、礼物进场提示小弹窗：
+    // 1) 左侧采用抖音真实人物头像（帥哥/美女真人照片，不再使用蓝色 Laya 图标，且每次弹出切换不同真人头像）；
+    // 2) 内置 16 款抖音热门礼物与对应彩色图标（嘉年華🎠、超級火箭🚀、至尊跑車🏎️、私人飛機🛩️、夢幻城堡🏰、紫金皇冠👑、璀璨鑽石💎、浪漫煙花🎆、99朵玫瑰🌹、彩虹棒棒糖🍭 等），不再只有爱心；
+    // 3) 每次弹出自动轮换不同的送礼人、真人头像、礼物图标、连击数与胶囊流光渐变色，绝不千篇一律；
+    // 4) 单击小弹窗随机切换下一条，双击小弹窗可直接原地编辑全部内容！
+    const giftUserPresets = [
+        '溫哥華老陳', '多倫多豪哥', '洛杉磯阿凱', '灣區Jason哥', '悉尼老林', '吉隆坡強哥', '新加坡裕廊陳總', '紐約法拉盛明哥',
+        '台北信義區宇哥', '香港中環陳先生', '西雅圖Marcus', '墨爾本David哥', '休斯頓老劉', '芝加哥周總', '奧克蘭鄭哥', '東京銀座健哥',
+        '溫哥華小鹿', '檳城阿榮哥', '布里斯班阿翔', '舊金山Alex哥', '倫敦金融城Eric', '曼谷Kevin哥', '多倫多Sandy', '台中阿宏哥',
+        '卡爾加里老唐', '珀斯阿威哥', '拉斯維加斯龍哥', '波士頓阿哲', '新山阿杰哥', '高雄左營豪哥', '悉尼Claire', '渥太華Daniel哥',
+        '法蘭克福老張', '阿姆斯特丹林總', '首爾弘大阿勳', '米蘭華人街老胡'
+    ];
+    const LIVE_GIFT_CATALOG = [
+        { icon: '🎠', name: '送 嘉年華',     color: '#9333ea', endColor: 'rgba(245, 158, 11, 0.85)', counts: ['x1', 'x3', 'x9', 'x18'] },
+        { icon: '🚀', name: '豪刷 超級火箭', color: '#dc2626', endColor: 'rgba(249, 115, 22, 0.85)', counts: ['x1', 'x3', 'x6', 'x9'] },
+        { icon: '🏎️', name: '空降 至尊跑車', color: '#2563eb', endColor: 'rgba(6, 182, 212, 0.85)',   counts: ['x1', 'x3', 'x8', 'x12'] },
+        { icon: '🛩️', name: '送出 私人飛機', color: '#4f46e5', endColor: 'rgba(139, 92, 246, 0.85)',  counts: ['x1', 'x2', 'x6', 'x9'] },
+        { icon: '🏰', name: '點亮 夢幻城堡', color: '#7c3aed', endColor: 'rgba(236, 72, 153, 0.85)',  counts: ['x1', 'x2', 'x5', 'x9'] },
+        { icon: '👑', name: '加冕 紫金皇冠', color: '#b45309', endColor: 'rgba(234, 179, 8, 0.85)',   counts: ['x1', 'x6', 'x9', 'x52'] },
+        { icon: '💎', name: '贈送 璀璨鑽石', color: '#0284c7', endColor: 'rgba(56, 189, 248, 0.85)',  counts: ['x9', 'x18', 'x66', 'x99'] },
+        { icon: '🎆', name: '綻放 浪漫煙花', color: '#db2777', endColor: 'rgba(244, 63, 94, 0.85)',   counts: ['x6', 'x18', 'x52', 'x99'] },
+        { icon: '🌌', name: '送出 浪漫星河', color: '#6d28d9', endColor: 'rgba(59, 130, 246, 0.85)',  counts: ['x1', 'x9', 'x21', 'x66'] },
+        { icon: '🌹', name: '贈送 99朵玫瑰', color: '#e11d48', endColor: 'rgba(251, 113, 133, 0.85)', counts: ['x9', 'x52', 'x99', 'x520'] },
+        { icon: '🎈', name: '送 告白氣球',   color: '#ec4899', endColor: 'rgba(168, 85, 247, 0.85)',  counts: ['x5', 'x19', 'x52', 'x99'] },
+        { icon: '🍭', name: '投餵 彩虹棒棒糖', color: '#a855f7', endColor: 'rgba(236, 72, 153, 0.85)', counts: ['x10', 'x30', 'x66', 'x188'] },
+        { icon: '🕶️', name: '送 酷炫墨鏡',   color: '#0f766e', endColor: 'rgba(20, 184, 166, 0.85)',  counts: ['x6', 'x18', 'x66', 'x88'] },
+        { icon: '✨', name: '揮舞 粉絲螢光棒', color: '#8b5cf6', endColor: 'rgba(217, 70, 239, 0.85)', counts: ['x18', 'x66', 'x99', 'x520'] },
+        { icon: '🍾', name: '開啟 皇家香檳', color: '#ca8a04', endColor: 'rgba(245, 158, 11, 0.85)',  counts: ['x3', 'x8', 'x18', 'x88'] },
+        { icon: '💗', name: '送 小心心',     color: '#7c3aed', endColor: 'rgba(236, 72, 153, 0.82)',  counts: ['x5', 'x52', 'x99', 'x520', 'x1314'] }
+    ];
+    const giftCountPresets = ['x1', 'x5', 'x9', 'x18', 'x52', 'x66', 'x88', 'x99', 'x188', 'x520', 'x1314'];
+    const giftColorPresets = ['#9333ea', '#dc2626', '#2563eb', '#4f46e5', '#7c3aed', '#b45309', '#0284c7', '#db2777', '#e11d48', '#0f766e'];
+
+    let lastGiftCatalogIdx = -1;
+    let lastGiftUserIdx = -1;
+    let lastGiftRealAvatarIdx = -1;
+    const recentGiftUserIdxs = [];
+    const recentGiftCatalogIdxs = [];
+    const recentGiftAvatarUrls = [];
+    let customPinnedGiftAvatarUrl = '';
+    let currentGiftEndColor = 'rgba(245, 158, 11, 0.85)';
+
+    // 从内置海外华人真实社交头像库中抽取不重复的头像给礼物小弹窗使用（记录最近 10 次，确保每次送礼头像绝不重复）
+    function pickNextRealHumanGiftAvatar(preferNick = '', forceClearCustom = false) {
+        if (forceClearCustom) {
+            customPinnedGiftAvatarUrl = '';
+        }
+        if (customPinnedGiftAvatarUrl && liveGiftSenderAv) {
+            liveGiftSenderAv.src = customPinnedGiftAvatarUrl;
+            liveGiftSenderAv.setAttribute('data-export-src', customPinnedGiftAvatarUrl);
+            liveGiftSenderAv.dataset.hasRealHumanAv = 'true';
+            return;
+        }
+        const db = window.LAYA_ASIAN_AVATARS || {};
+        const beauties = Array.isArray(db.beauties) ? db.beauties : [];
+        const guys = Array.isArray(db.guys) ? db.guys : [];
+        const vibes = Array.isArray(db.vibes) ? db.vibes.slice(0, 12) : [];
+        const pets = Array.isArray(db.pets) ? db.pets.slice(0, 10) : [];
+        const realPool = [...beauties, ...guys, ...vibes, ...pets];
+        if (realPool.length === 0) return;
+
+        // 根据昵称倾向选择海外华人美女、潮男或 IG 氛围/萌宠头像，且严格避开最近已出现过的头像
+        const isFemaleNick = /(小貓|少女|溫柔|迷妹|姐姐|甜|仙女|希拉|蒙蒙|薇|柔|妍|晴|琪|草莓|奶蓋|小鹿|半夏|小魚)/.test(String(preferNick || ''));
+        const subPool = (isFemaleNick && beauties.length > 0)
+            ? [...beauties, ...pets.slice(0, 5)]
+            : ((!isFemaleNick && guys.length > 0 && Math.random() < 0.6) ? [...guys, ...vibes.slice(0, 6)] : realPool);
+
+        const curAvatarSrc = liveGiftSenderAv ? (liveGiftSenderAv.getAttribute('data-export-src') || liveGiftSenderAv.src || '') : '';
+        let pickUrl = '';
+        if (typeof window.claimUniqueAvatarFromPool === 'function') {
+            pickUrl = window.claimUniqueAvatarFromPool(subPool, 'gift_av', new Set([...recentGiftAvatarUrls, curAvatarSrc].filter(Boolean)));
+        }
+        if (!pickUrl) {
+            pickUrl = subPool[0];
+            for (let attempt = 0; attempt < 35; attempt++) {
+                const candIdx = Math.floor(Math.random() * subPool.length);
+                const candUrl = subPool[candIdx];
+                if (candUrl && candUrl !== curAvatarSrc && !recentGiftAvatarUrls.includes(candUrl)) {
+                    pickUrl = candUrl;
+                    lastGiftRealAvatarIdx = realPool.indexOf(candUrl);
+                    break;
+                }
+            }
+        }
+        if (pickUrl) {
+            recentGiftAvatarUrls.push(pickUrl);
+            if (recentGiftAvatarUrls.length > 10) recentGiftAvatarUrls.shift();
+        }
+        if (liveGiftSenderAv && pickUrl) {
+            liveGiftSenderAv.src = pickUrl;
+            liveGiftSenderAv.setAttribute('data-export-src', pickUrl);
+            liveGiftSenderAv.dataset.hasRealHumanAv = 'true';
+        }
+    }
+
+    // 根据礼物名称智能推断匹配的礼物图标（若用户手动改了礼物名也能自动配对图标）
+    function inferGiftIconFromName(giftNameStr) {
+        const s = String(giftNameStr || '');
+        if (/嘉年華|嘉年华|木馬|木马/.test(s)) return '🎠';
+        if (/火箭|飛船|飞船/.test(s)) return '🚀';
+        if (/跑車|跑车|蘭博|法拉利|保時捷/.test(s)) return '🏎️';
+        if (/飛機|飞机|戰機/.test(s)) return '🛩️';
+        if (/城堡|宮殿/.test(s)) return '🏰';
+        if (/皇冠|王冠|女王/.test(s)) return '👑';
+        if (/鑽石|钻石|海洋之心|鑽戒/.test(s)) return '💎';
+        if (/煙花|烟花|焰火/.test(s)) return '🎆';
+        if (/星河|星空|銀河/.test(s)) return '🌌';
+        if (/玫瑰|鮮花|花束/.test(s)) return '🌹';
+        if (/氣球|气球/.test(s)) return '🎈';
+        if (/棒棒糖|糖果/.test(s)) return '🍭';
+        if (/墨鏡|墨镜|眼鏡/.test(s)) return '🕶️';
+        if (/螢光棒|荧光棒|應援|魔杖/.test(s)) return '✨';
+        if (/香檳|香槟|紅酒/.test(s)) return '🍾';
+        if (/啤酒|乾杯/.test(s)) return '🍻';
+        if (/奶茶|咖啡/.test(s)) return '☕';
+        if (/遊艇|游艇|輪船/.test(s)) return '🚢';
+        if (/金磚|元寶|招財/.test(s)) return '💰';
+        if (/小心心|比心|愛心|爱心/.test(s)) return '💗';
+        return null;
+    }
+
+    function hexToRgba(hex, alpha) {
+        const clean = String(hex || '#7c3aed').replace('#', '');
+        if (clean.length !== 6) return `rgba(124, 58, 237, ${alpha})`;
+        const r = parseInt(clean.slice(0, 2), 16) || 124;
+        const g = parseInt(clean.slice(2, 4), 16) || 58;
+        const b = parseInt(clean.slice(4, 6), 16) || 237;
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+
+    // ★ 礼物进场数量（最少多少个 ~ 最多多少个）自由控制与持久化
+    const GIFT_QTY_RANGE_STORAGE_KEY = 'LAYA_LIVE_GIFT_QTY_RANGE_V1';
+    try {
+        const savedQtyRange = JSON.parse(localStorage.getItem(GIFT_QTY_RANGE_STORAGE_KEY) || 'null');
+        if (savedQtyRange && typeof savedQtyRange === 'object') {
+            const sMin = Math.max(1, Math.min(99999, parseInt(savedQtyRange.minQty, 10) || 1));
+            const sMax = Math.max(sMin, Math.min(99999, parseInt(savedQtyRange.maxQty, 10) || 10));
+            if (inLiveGiftMinQty) inLiveGiftMinQty.value = String(sMin);
+            if (inLiveGiftMaxQty) inLiveGiftMaxQty.value = String(sMax);
+        }
+    } catch (_e) {}
+
+    function getLiveGiftQtyRange() {
+        const rawMin = inLiveGiftMinQty ? (parseInt(inLiveGiftMinQty.value, 10) || 1) : 1;
+        const rawMax = inLiveGiftMaxQty ? (parseInt(inLiveGiftMaxQty.value, 10) || 10) : 10;
+        const clampedMin = Math.max(1, Math.min(99999, rawMin));
+        const clampedMax = Math.max(1, Math.min(99999, rawMax));
+        return {
+            minQty: Math.min(clampedMin, clampedMax),
+            maxQty: Math.max(clampedMin, clampedMax)
+        };
+    }
+
+    function pickRandomGiftQtyInRange(preferLowStart = false) {
+        const { minQty, maxQty } = getLiveGiftQtyRange();
+        if (minQty >= maxQty) return 'x' + minQty;
+        const span = maxQty - minQty;
+        if (preferLowStart && span >= 3) {
+            const lowSpan = Math.max(1, Math.ceil(span * 0.6));
+            const picked = minQty + Math.floor(Math.random() * (lowSpan + 1));
+            return 'x' + Math.min(maxQty, Math.max(minQty, picked));
+        }
+        const picked = minQty + Math.floor(Math.random() * (span + 1));
+        return 'x' + picked;
+    }
+
+    const GIFT_NICE_MILESTONES = [1, 2, 3, 5, 6, 8, 9, 10, 15, 18, 25, 28, 36, 52, 66, 88, 99, 138, 188, 288, 520, 666, 888, 999, 1314, 3344, 5200, 9999];
+    function getNextGiftComboInRange(curNumInput, stepCount = 1) {
+        const { minQty, maxQty } = getLiveGiftQtyRange();
+        if (minQty >= maxQty) return 'x' + minQty;
+
+        const ladder = [minQty];
+        if (maxQty - minQty <= 12) {
+            for (let v = minQty + 1; v < maxQty; v++) {
+                ladder.push(v);
+            }
+        } else {
+            GIFT_NICE_MILESTONES.forEach(m => {
+                if (m > minQty && m < maxQty) ladder.push(m);
+            });
+            if (ladder.length < 3) {
+                const step = Math.max(1, Math.round((maxQty - minQty) / 4));
+                for (let v = minQty + step; v < maxQty; v += step) {
+                    ladder.push(v);
+                }
+            }
+        }
+        if (ladder[ladder.length - 1] !== maxQty) ladder.push(maxQty);
+
+        let curNum = parseInt(String(curNumInput || '').replace(/[^\d]/g, ''), 10);
+        if (Number.isNaN(curNum) || curNum < minQty || curNum > maxQty) {
+            curNum = minQty;
+        }
+        let baseIdx = 0;
+        for (let i = 0; i < ladder.length; i++) {
+            if (ladder[i] <= curNum) baseIdx = i;
+        }
+        const nextIdx = (baseIdx + Math.max(1, stepCount)) % ladder.length;
+        return 'x' + ladder[nextIdx];
+    }
+
+    function syncGiftQtyRangeUI(clampCurrent = true) {
+        const { minQty, maxQty } = getLiveGiftQtyRange();
+        if (txtLiveGiftQtyRange) {
+            txtLiveGiftQtyRange.textContent = (minQty === maxQty)
+                ? `当前固定：x${minQty}`
+                : `当前范围：x${minQty} ~ x${maxQty}`;
+        }
+        if (giftQtyPresetBtns && giftQtyPresetBtns.length) {
+            giftQtyPresetBtns.forEach(btn => {
+                const bMin = parseInt(btn.getAttribute('data-min'), 10);
+                const bMax = parseInt(btn.getAttribute('data-max'), 10);
+                const isMatch = (bMin === minQty && bMax === maxQty);
+                btn.style.background = isMatch ? 'rgba(245, 158, 11, 0.32)' : 'rgba(245, 158, 11, 0.14)';
+                btn.style.borderColor = isMatch ? 'rgba(251, 191, 36, 0.85)' : 'rgba(245, 158, 11, 0.35)';
+                btn.style.color = isMatch ? '#fef08a' : '#fde68a';
+            });
+        }
+        try {
+            localStorage.setItem(GIFT_QTY_RANGE_STORAGE_KEY, JSON.stringify({ minQty, maxQty }));
+        } catch (_e) {}
+
+        if (clampCurrent && inLiveGiftCount) {
+            const curNum = parseInt(String(inLiveGiftCount.value || '').replace(/[^\d]/g, ''), 10) || minQty;
+            if (curNum < minQty || curNum > maxQty) {
+                const clamped = Math.min(maxQty, Math.max(minQty, curNum));
+                inLiveGiftCount.value = 'x' + clamped;
+                applyLiveGiftBannerState(true, false);
+            }
+        }
+    }
+
+    function applyLiveGiftBannerState(playSlideAnim = false, changeAvatar = false) {
+        if (!liveGiftComboBanner) return;
+        const userTxt = (inLiveGiftUser && inLiveGiftUser.value.trim()) ? inLiveGiftUser.value.trim() : '皓哥';
+        const giftTxt = (inLiveGiftName && inLiveGiftName.value.trim()) ? inLiveGiftName.value.trim() : '送 嘉年華';
+        const { minQty, maxQty } = getLiveGiftQtyRange();
+        let rawCountTxt = (inLiveGiftCount && inLiveGiftCount.value.trim()) ? inLiveGiftCount.value.trim() : ('x' + Math.min(maxQty, Math.max(minQty, 9)));
+        let parsedCountNum = parseInt(rawCountTxt.replace(/[^\d]/g, ''), 10);
+        if (Number.isNaN(parsedCountNum)) parsedCountNum = minQty;
+        parsedCountNum = Math.min(maxQty, Math.max(minQty, parsedCountNum));
+        const countTxt = 'x' + parsedCountNum;
+        if (inLiveGiftCount && inLiveGiftCount.value !== countTxt) {
+            inLiveGiftCount.value = countTxt;
+        }
+        const baseColor = (inLiveGiftColor && inLiveGiftColor.value) ? inLiveGiftColor.value : '#9333ea';
+        const inferredIcon = inferGiftIconFromName(giftTxt);
+        let rawIconInput = (inLiveGiftIcon && inLiveGiftIcon.value.trim()) ? inLiveGiftIcon.value.trim() : '';
+        // 若图标框里仍是旧版遗留的爱心 💗/❤️，但礼物文案是嘉年华/火箭等其它礼物，自动修正为对应专属图标
+        if ((!rawIconInput || rawIconInput === '💗' || rawIconInput === '🩷' || rawIconInput === '❤️') && inferredIcon && inferredIcon !== '💗') {
+            rawIconInput = inferredIcon;
+            if (inLiveGiftIcon) inLiveGiftIcon.value = inferredIcon;
+        }
+        const iconTxt = rawIconInput || inferredIcon || '🎠';
+
+        // 确保左侧始终是真人头像（绝不用蓝色 Laya 图标）
+        if (liveGiftSenderAv) {
+            const curSrc = liveGiftSenderAv.getAttribute('src') || '';
+            const notRealYet = liveGiftSenderAv.dataset.hasRealHumanAv !== 'true';
+            if (changeAvatar || notRealYet || !curSrc || curSrc.includes('Laya') || curSrc.includes('SuSu')) {
+                pickNextRealHumanGiftAvatar(userTxt);
+            }
+        }
+        if (liveGiftSenderName) liveGiftSenderName.textContent = userTxt;
+        if (liveGiftDescTxt) liveGiftDescTxt.textContent = giftTxt;
+        if (liveGiftItemIcon) {
+            const giftSpriteUrl = getFluentEmojiSpriteUrl(iconTxt);
+            if (giftSpriteUrl) {
+                liveGiftItemIcon.innerHTML = `<img class="live-gift-sprite-img" src="${giftSpriteUrl}" alt="" draggable="false">`;
+            } else {
+                liveGiftItemIcon.textContent = iconTxt;
+            }
+            // 触发礼物图标弹跳动效
+            liveGiftItemIcon.style.animation = 'none';
+            void liveGiftItemIcon.offsetWidth;
+            liveGiftItemIcon.style.animation = '';
+        }
+        if (liveGiftComboNum) liveGiftComboNum.textContent = countTxt;
+
+        // 根据不同礼物颜色渲染百变流光胶囊渐变，让每次弹出的小窗口视觉不雷同
+        const matchedCatalog = LIVE_GIFT_CATALOG.find(item => item.icon === iconTxt || giftTxt.includes(item.name.replace(/^[^\s]+\s+/, '')));
+        const rightGradColor = matchedCatalog ? matchedCatalog.endColor : currentGiftEndColor;
+        liveGiftComboBanner.style.background = `linear-gradient(95deg, ${hexToRgba(baseColor, 0.94)} 0%, ${hexToRgba(baseColor, 0.84)} 55%, ${rightGradColor} 100%)`;
+        liveGiftComboBanner.style.borderColor = hexToRgba(baseColor, 0.72);
+        liveGiftComboBanner.style.boxShadow = `0 3px 14px ${hexToRgba(baseColor, 0.55)}, 0 0 10px ${rightGradColor}`;
+
+        if (playSlideAnim) {
+            if (isGiftInEmptyGapNow) {
+                setGiftEmptyGapVisualState(false);
+            }
+            liveGiftComboBanner.classList.remove('gift-slide-in', 'gift-slide-out', 'is-in-empty-gap');
+            void liveGiftComboBanner.offsetWidth;
+            liveGiftComboBanner.classList.add('gift-slide-in');
+        }
+    }
+
+    // 抽取下一组完全不重复的【送礼人名字 + 礼物名称与图标 + 胶囊渐变色 + 数量 + 真人头像】并应用到画面
+    function pickAndApplyNextUniqueGiftBundle(playSlideIn = true) {
+        if (!liveGiftComboBanner || isEditingGiftBanner) return;
+
+        const curDisplayedUser = (liveGiftSenderName && liveGiftSenderName.textContent.trim()) || '';
+        const curDisplayedGift = (liveGiftDescTxt && liveGiftDescTxt.textContent.trim()) || '';
+
+        // 1) 优先从 325+ 海外华人/AI 昵称去重库抽取完全不重复的送礼用户名
+        let u = '';
+        if (typeof window.claimUniqueNickname === 'function') {
+            u = window.claimUniqueNickname();
+        }
+        if (!u || u === curDisplayedUser) {
+            let uIdx = Math.floor(Math.random() * giftUserPresets.length);
+            for (let attempt = 0; attempt < 30; attempt++) {
+                const cand = Math.floor(Math.random() * giftUserPresets.length);
+                if (cand !== lastGiftUserIdx && !recentGiftUserIdxs.includes(cand) && giftUserPresets[cand] !== curDisplayedUser) {
+                    uIdx = cand;
+                    break;
+                }
+            }
+            lastGiftUserIdx = uIdx;
+            recentGiftUserIdxs.push(uIdx);
+            if (recentGiftUserIdxs.length > 7) recentGiftUserIdxs.shift();
+            u = giftUserPresets[uIdx];
+        }
+
+        // 2) 抽取一款与最近 5 次以及当前画面礼物完全不同的礼物（带专属图标、文案、主题色）
+        let gIdx = Math.floor(Math.random() * LIVE_GIFT_CATALOG.length);
+        for (let attempt = 0; attempt < 30; attempt++) {
+            const cand = Math.floor(Math.random() * LIVE_GIFT_CATALOG.length);
+            if (cand !== lastGiftCatalogIdx && !recentGiftCatalogIdxs.includes(cand) && LIVE_GIFT_CATALOG[cand].name !== curDisplayedGift) {
+                gIdx = cand;
+                break;
+            }
+        }
+        lastGiftCatalogIdx = gIdx;
+        recentGiftCatalogIdxs.push(gIdx);
+        if (recentGiftCatalogIdxs.length > 5) recentGiftCatalogIdxs.shift();
+        const giftItem = LIVE_GIFT_CATALOG[gIdx];
+        const c = pickRandomGiftQtyInRange(true);
+
+        currentGiftEndColor = giftItem.endColor;
+        if (inLiveGiftUser) inLiveGiftUser.value = u;
+        if (inLiveGiftName) inLiveGiftName.value = giftItem.name;
+        if (inLiveGiftIcon) inLiveGiftIcon.value = giftItem.icon;
+        if (inLiveGiftCount) inLiveGiftCount.value = c;
+        if (inLiveGiftColor) inLiveGiftColor.value = giftItem.color;
+        if (inLiveGiftColorHex) inLiveGiftColorHex.value = giftItem.color;
+        if (selLiveGiftPreset) {
+            const optVal = `${giftItem.icon}|${giftItem.name}|${giftItem.color}`;
+            Array.from(selLiveGiftPreset.options).forEach(opt => {
+                if (opt.value === optVal) selLiveGiftPreset.value = optVal;
+            });
+        }
+        // 3) 强制抽取一位全新的真人头像（每次送礼头像绝不重复）
+        pickNextRealHumanGiftAvatar(u, true);
+        applyLiveGiftBannerState(playSlideIn, false);
+    }
+
+    // 滑出旧礼物 -> 切换下一位真人 + 下一款不同礼物与图标 -> 滑入新礼物
+    let giftSlideTimeout = null;
+    let isEditingGiftBanner = false;
+    function cycleNextGiftBannerWithSlide(customRandom = false) {
+        if (!liveGiftComboBanner || isEditingGiftBanner) return;
+        const fadeCfgSec = typeof getLiveGiftEmptyGapConfig === 'function' ? getLiveGiftEmptyGapConfig().fadeSec : 0.4;
+        const outMs = Math.max(120, Math.min(1200, Math.round(fadeCfgSec * 1000)));
+        liveGiftComboBanner.style.setProperty('--gift-fade-out-sec', `${(outMs / 1000).toFixed(2)}s`);
+        liveGiftComboBanner.classList.remove('gift-slide-in', 'is-combo-pulse');
+        liveGiftComboBanner.classList.add('gift-slide-out');
+
+        if (giftSlideTimeout) clearTimeout(giftSlideTimeout);
+        giftSlideTimeout = setTimeout(() => {
+            if (customRandom) {
+                pickAndApplyNextUniqueGiftBundle(true);
+            } else {
+                applyLiveGiftBannerState(true, true);
+            }
+        }, outMs);
+    }
+
+    function applyLiveGiftColor(hex, playAnim = false) {
+        const c = (hex || '#9333ea').trim();
+        if (inLiveGiftColor && inLiveGiftColor.value.toLowerCase() !== c.toLowerCase() && /^#[0-9a-fA-F]{6}$/.test(c)) {
+            inLiveGiftColor.value = c;
+        }
+        if (inLiveGiftColorHex && inLiveGiftColorHex.value.toLowerCase() !== c.toLowerCase()) {
+            inLiveGiftColorHex.value = c;
+        }
+        applyLiveGiftBannerState(playAnim, false);
+    }
+
+    if (inLiveGiftUser) inLiveGiftUser.addEventListener('input', () => applyLiveGiftBannerState(true, false));
+    if (inLiveGiftName) {
+        inLiveGiftName.addEventListener('input', () => {
+            const inferred = inferGiftIconFromName(inLiveGiftName.value);
+            if (inferred && inLiveGiftIcon) {
+                inLiveGiftIcon.value = inferred;
+            }
+            applyLiveGiftBannerState(true, false);
+        });
+    }
+    if (inLiveGiftIcon) inLiveGiftIcon.addEventListener('input', () => applyLiveGiftBannerState(true, false));
+    if (selLiveGiftPreset) {
+        selLiveGiftPreset.addEventListener('change', () => {
+            const parts = String(selLiveGiftPreset.value || '').split('|');
+            if (parts.length >= 3) {
+                if (inLiveGiftIcon) inLiveGiftIcon.value = parts[0];
+                if (inLiveGiftName) inLiveGiftName.value = parts[1];
+                applyLiveGiftColor(parts[2], true);
+            }
+        });
+    }
+    if (inLiveGiftCount) {
+        inLiveGiftCount.addEventListener('input', () => {
+            const typedNum = parseInt(String(inLiveGiftCount.value || '').replace(/[^\d]/g, ''), 10);
+            if (!Number.isNaN(typedNum) && typedNum >= 1) {
+                const { minQty, maxQty } = getLiveGiftQtyRange();
+                if (typedNum < minQty && inLiveGiftMinQty) {
+                    inLiveGiftMinQty.value = String(typedNum);
+                    syncGiftQtyRangeUI(false);
+                } else if (typedNum > maxQty && inLiveGiftMaxQty) {
+                    inLiveGiftMaxQty.value = String(typedNum);
+                    syncGiftQtyRangeUI(false);
+                }
+            }
+            applyLiveGiftBannerState(true, false);
+        });
+    }
+    if (inLiveGiftColor) inLiveGiftColor.addEventListener('input', (e) => applyLiveGiftColor(e.target.value, false));
+    if (inLiveGiftColorHex) {
+        inLiveGiftColorHex.addEventListener('input', (e) => {
+            const v = e.target.value.trim();
+            if (/^#[0-9a-fA-F]{6}$/.test(v)) applyLiveGiftColor(v, false);
+        });
+    }
+
+    const randGiftAvatarFn = (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        const userTxt = (inLiveGiftUser && inLiveGiftUser.value.trim()) ? inLiveGiftUser.value.trim() : '皓哥';
+        pickNextRealHumanGiftAvatar(userTxt, true);
+        window.showToast('👤 已切換為隨機送禮真人頭像');
+    };
+    const triggerUploadGiftAvatarFn = (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        if (inLiveGiftAvatarFile) inLiveGiftAvatarFile.click();
+    };
+    if (btnLiveUploadGiftAv) btnLiveUploadGiftAv.addEventListener('click', triggerUploadGiftAvatarFn);
+    if (inLiveGiftAvatarFile) {
+        inLiveGiftAvatarFile.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file || !file.type.startsWith('image/')) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const dataUrl = ev.target.result;
+                if (dataUrl && liveGiftSenderAv) {
+                    customPinnedGiftAvatarUrl = dataUrl;
+                    liveGiftSenderAv.src = dataUrl;
+                    liveGiftSenderAv.setAttribute('data-export-src', dataUrl);
+                    liveGiftSenderAv.dataset.hasRealHumanAv = 'true';
+                    window.showToast('📤 已上傳並固定使用自定義送禮頭像（點「換真人頭像」可恢復隨機）');
+                }
+            };
+            reader.readAsDataURL(file);
+            inLiveGiftAvatarFile.value = '';
+        });
+    }
+    const randGiftUserFn = (e) => {
+        if (e) e.preventDefault();
+        lastGiftUserIdx = (lastGiftUserIdx + 1 + Math.floor(Math.random() * (giftUserPresets.length - 1))) % giftUserPresets.length;
+        const pick = giftUserPresets[lastGiftUserIdx];
+        if (inLiveGiftUser) inLiveGiftUser.value = pick;
+        applyLiveGiftBannerState(true, true);
+    };
+    const randGiftNameFn = (e) => {
+        if (e) e.preventDefault();
+        lastGiftCatalogIdx = (lastGiftCatalogIdx + 1 + Math.floor(Math.random() * (LIVE_GIFT_CATALOG.length - 1))) % LIVE_GIFT_CATALOG.length;
+        const item = LIVE_GIFT_CATALOG[lastGiftCatalogIdx];
+        currentGiftEndColor = item.endColor;
+        if (inLiveGiftName) inLiveGiftName.value = item.name;
+        if (inLiveGiftIcon) inLiveGiftIcon.value = item.icon;
+        applyLiveGiftColor(item.color, true);
+    };
+    const randGiftCountFn = (e) => {
+        if (e) e.preventDefault();
+        const pick = pickRandomGiftQtyInRange(false);
+        if (inLiveGiftCount) inLiveGiftCount.value = pick;
+        applyLiveGiftBannerState(true, false);
+    };
+    if (inLiveGiftMinQty) {
+        inLiveGiftMinQty.addEventListener('input', () => syncGiftQtyRangeUI(true));
+        inLiveGiftMinQty.addEventListener('change', () => {
+            const { minQty, maxQty } = getLiveGiftQtyRange();
+            inLiveGiftMinQty.value = String(minQty);
+            if (inLiveGiftMaxQty) inLiveGiftMaxQty.value = String(maxQty);
+            syncGiftQtyRangeUI(true);
+            window.showToast(`🎁 禮物進場數量已設為：最少 x${minQty} ~ 最多 x${maxQty}`);
+        });
+    }
+    if (inLiveGiftMaxQty) {
+        inLiveGiftMaxQty.addEventListener('input', () => syncGiftQtyRangeUI(true));
+        inLiveGiftMaxQty.addEventListener('change', () => {
+            const { minQty, maxQty } = getLiveGiftQtyRange();
+            if (inLiveGiftMinQty) inLiveGiftMinQty.value = String(minQty);
+            inLiveGiftMaxQty.value = String(maxQty);
+            syncGiftQtyRangeUI(true);
+            window.showToast(`🎁 禮物進場數量已設為：最少 x${minQty} ~ 最多 x${maxQty}`);
+        });
+    }
+    if (giftQtyPresetBtns && giftQtyPresetBtns.length) {
+        giftQtyPresetBtns.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const pMin = Math.max(1, parseInt(btn.getAttribute('data-min'), 10) || 1);
+                const pMax = Math.max(pMin, parseInt(btn.getAttribute('data-max'), 10) || 10);
+                if (inLiveGiftMinQty) inLiveGiftMinQty.value = String(pMin);
+                if (inLiveGiftMaxQty) inLiveGiftMaxQty.value = String(pMax);
+                syncGiftQtyRangeUI(true);
+                const picked = pickRandomGiftQtyInRange(false);
+                if (inLiveGiftCount) inLiveGiftCount.value = picked;
+                applyLiveGiftBannerState(true, false);
+                window.showToast(pMin === pMax
+                    ? `🎁 已固定禮物進場數量為 x${pMin}`
+                    : `🎁 已切換禮物數量範圍為：最少 x${pMin} ~ 最多 x${pMax}`);
+            });
+        });
+    }
+    syncGiftQtyRangeUI(false);
+    const randGiftColorFn = (e) => {
+        if (e) e.preventDefault();
+        const pick = giftColorPresets[Math.floor(Math.random() * giftColorPresets.length)];
+        applyLiveGiftColor(pick, true);
+    };
+    if (btnLiveRandGiftAv) btnLiveRandGiftAv.addEventListener('click', randGiftAvatarFn);
+    if (liveGiftSenderAv) {
+        // 左键点击礼物小弹窗上的圆形头像：直接打开文件上传框上传本地头像！右键点击：随机换真人头像
+        liveGiftSenderAv.addEventListener('click', triggerUploadGiftAvatarFn);
+        liveGiftSenderAv.addEventListener('contextmenu', randGiftAvatarFn);
+    }
+    if (btnLiveRandGiftUser) btnLiveRandGiftUser.addEventListener('click', randGiftUserFn);
+    if (btnLiveRandGiftUserBtn) btnLiveRandGiftUserBtn.addEventListener('click', randGiftUserFn);
+    if (btnLiveRandGiftName) btnLiveRandGiftName.addEventListener('click', randGiftNameFn);
+    if (btnLiveRandGiftNameBtn) btnLiveRandGiftNameBtn.addEventListener('click', randGiftNameFn);
+    if (btnLiveRandGiftIcon) btnLiveRandGiftIcon.addEventListener('click', randGiftNameFn);
+    if (btnLiveRandGiftCount) btnLiveRandGiftCount.addEventListener('click', randGiftCountFn);
+    if (btnLiveRandGiftCountBtn) btnLiveRandGiftCountBtn.addEventListener('click', randGiftCountFn);
+    if (btnLiveRandGiftColor) btnLiveRandGiftColor.addEventListener('click', randGiftColorFn);
+    if (btnLiveRandGiftAll) {
+        btnLiveRandGiftAll.addEventListener('click', () => {
+            cycleNextGiftBannerWithSlide(true);
+            window.showToast('🎁 已隨機切換新真人頭像與專屬禮物彈窗');
+        });
+    }
+    if (liveGiftComboBanner) {
+        let giftClickTimer = null;
+        liveGiftComboBanner.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (isEditingGiftBanner) return;
+            if (giftClickTimer) clearTimeout(giftClickTimer);
+            giftClickTimer = setTimeout(() => {
+                giftClickTimer = null;
+                if (!isEditingGiftBanner) {
+                    cycleNextGiftBannerWithSlide(true);
+                }
+            }, 220);
+        });
+
+        // 双击礼物小弹窗：直接在手机画面原地修改送礼人、礼物文案、礼物图标与连击数字
+        liveGiftComboBanner.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            if (giftClickTimer) {
+                clearTimeout(giftClickTimer);
+                giftClickTimer = null;
+            }
+            if (isEditingGiftBanner) return;
+            isEditingGiftBanner = true;
+
+            const curUser = (inLiveGiftUser && inLiveGiftUser.value.trim()) || '皓哥';
+            const curGift = (inLiveGiftName && inLiveGiftName.value.trim()) || '送 嘉年華';
+            const curIcon = (inLiveGiftIcon && inLiveGiftIcon.value.trim()) || '🎠';
+            const curCount = (inLiveGiftCount && inLiveGiftCount.value.trim()) || 'x9';
+
+            const editor = document.createElement('div');
+            editor.className = 'live-row-inline-editor';
+            editor.innerHTML = `
+                <button type="button" class="live-ed-btn btn-up-gav" title="上傳自定義送禮頭像" style="padding:2px 5px;background:#0284c7;">📤傳頭像</button>
+                <button type="button" class="live-ed-btn btn-rnd-gav" title="點擊隨機更換送禮真人頭像" style="padding:2px 5px;">👤換真人</button>
+                <input type="text" class="ed-g-user" value="${escapeHtmlSafe(curUser)}" placeholder="送禮人" style="width:52px;">
+                <input type="text" class="ed-g-name" value="${escapeHtmlSafe(curGift)}" placeholder="如 送 嘉年華" style="width:74px;">
+                <input type="text" class="ed-g-icon" value="${escapeHtmlSafe(curIcon)}" placeholder="圖標" title="禮物圖標(如 🎠 🚀 🏎️ 🌹)" style="width:28px;text-align:center;">
+                <input type="text" class="ed-g-count" value="${escapeHtmlSafe(curCount)}" placeholder="連擊" style="width:36px;">
+                <button type="button" class="live-ed-btn save">✓</button>
+                <button type="button" class="live-ed-btn cancel">✕</button>
+            `;
+
+            liveGiftComboBanner.style.display = 'none';
+            liveGiftComboBanner.parentNode.insertBefore(editor, liveGiftComboBanner);
+
+            const btnUpAv = editor.querySelector('.btn-up-gav');
+            const btnAv = editor.querySelector('.btn-rnd-gav');
+            const inpU = editor.querySelector('.ed-g-user');
+            const inpN = editor.querySelector('.ed-g-name');
+            const inpI = editor.querySelector('.ed-g-icon');
+            const inpC = editor.querySelector('.ed-g-count');
+            const btnSave = editor.querySelector('.live-ed-btn.save');
+            const btnCancel = editor.querySelector('.live-ed-btn.cancel');
+
+            if (btnUpAv) {
+                btnUpAv.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    if (inLiveGiftAvatarFile) inLiveGiftAvatarFile.click();
+                });
+            }
+            if (btnAv) {
+                btnAv.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    pickNextRealHumanGiftAvatar(inpU.value, true);
+                    window.showToast('👤 已更換送禮真人頭像');
+                });
+            }
+            if (inpN) {
+                inpN.addEventListener('input', () => {
+                    const autoIco = inferGiftIconFromName(inpN.value);
+                    if (autoIco && inpI) inpI.value = autoIco;
+                });
+            }
+
+            const closeGiftEdit = (save) => {
+                if (!isEditingGiftBanner) return;
+                isEditingGiftBanner = false;
+                if (save) {
+                    if (inLiveGiftUser && inpU.value.trim()) {
+                        markFieldUserModified('in-live-gift-user');
+                        inLiveGiftUser.value = inpU.value.trim();
+                    }
+                    if (inLiveGiftName && inpN.value.trim()) inLiveGiftName.value = inpN.value.trim();
+                    if (inLiveGiftIcon && inpI.value.trim()) inLiveGiftIcon.value = inpI.value.trim();
+                    if (inLiveGiftCount && inpC.value.trim()) inLiveGiftCount.value = inpC.value.trim();
+                    applyLiveGiftBannerState(true, false);
+                    if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+                        triggerSaveStorage();
+                    }
+                }
+                if (editor.parentNode) editor.parentNode.removeChild(editor);
+                liveGiftComboBanner.style.display = '';
+            };
+
+            editor.addEventListener('click', (ev) => ev.stopPropagation());
+            editor.addEventListener('dblclick', (ev) => ev.stopPropagation());
+            editor.querySelectorAll('input').forEach(inp => {
+                inp.addEventListener('keydown', (ev) => {
+                    ev.stopPropagation();
+                    if (ev.key === 'Enter') {
+                        ev.preventDefault();
+                        closeGiftEdit(true);
+                    } else if (ev.key === 'Escape') {
+                        ev.preventDefault();
+                        closeGiftEdit(false);
+                    }
+                });
+            });
+            if (btnSave) btnSave.addEventListener('click', (ev) => { ev.stopPropagation(); closeGiftEdit(true); });
+            if (btnCancel) btnCancel.addEventListener('click', (ev) => { ev.stopPropagation(); closeGiftEdit(false); });
+            if (inpN) {
+                inpN.focus();
+                inpN.select();
+            }
+        });
+    }
+    // 初始化礼物弹窗真人头像与状态
+    applyLiveGiftBannerState(false, true);
+
+    // ★ 彻底分开的两块绑定：
+    //   1) 块一：评论区区域大小（宽度 45%~100%、行数 2~12行、框体间距缩放 70%~180%）+ 挪动位置（liveDmOffsetX/Y），绝不影响文字字号
+    //   2) 块二：里面弹幕文字大小（in-live-dm-scale 60%~260%），绝不改变评论区框体宽高、行数或位置
+    if (inLiveDmScale) {
+        inLiveDmScale.addEventListener('input', () => {
+            applyLiveDmScaleAndArea(false);
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        });
+    }
+    if (inLiveDmBoxScale) {
+        inLiveDmBoxScale.addEventListener('input', () => {
+            applyLiveDmScaleAndArea(false);
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        });
+    }
+    if (inLiveDmAreaWidth) {
+        inLiveDmAreaWidth.addEventListener('input', () => {
+            applyLiveDmScaleAndArea(false);
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        });
+    }
+    if (inLiveDmMaxRows) {
+        inLiveDmMaxRows.addEventListener('input', () => {
+            applyLiveDmScaleAndArea(true);
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        });
+    }
+    const liveBottomSectionEl = liveOverlayEl ? liveOverlayEl.querySelector('.live-bottom-section') : null;
+    const liveGiftComboSlotEl = document.getElementById('live-gift-combo-slot');
+    const liveDmOnstageToolbar = document.getElementById('live-dm-onstage-toolbar');
+    const liveDmMoveHandle = document.getElementById('live-dm-move-handle');
+    const btnLiveAreaDown = document.getElementById('btn-live-area-down');
+    const btnLiveAreaUp = document.getElementById('btn-live-area-up');
+    const txtLiveOnstageArea = document.getElementById('txt-live-onstage-area');
+    const btnLiveFontDown = document.getElementById('btn-live-font-down');
+    const btnLiveFontUp = document.getElementById('btn-live-font-up');
+    const txtLiveOnstageFont = document.getElementById('txt-live-onstage-font');
+    const btnLiveOnstageSpdDown = document.getElementById('btn-live-onstage-spd-down');
+    const btnLiveOnstageSpdUp = document.getElementById('btn-live-onstage-spd-up');
+    const txtLiveOnstageSpd = document.getElementById('txt-live-onstage-spd');
+
+    // ★ 公屏礼物与弹幕区位置偏移 (支持按住「✥ 挪位置」自由拖动位置，点「位置归零」或「重置」归零)
+    const LIVE_DM_OFFSET_STORAGE_KEY = 'LAYA_LIVE_DM_OFFSET_V1';
+    let liveDmOffsetX = 0;
+    let liveDmOffsetY = 0;
+    try {
+        const savedOff = JSON.parse(localStorage.getItem(LIVE_DM_OFFSET_STORAGE_KEY) || 'null');
+        if (savedOff && typeof savedOff === 'object') {
+            liveDmOffsetX = Math.max(-165, Math.min(165, Number(savedOff.x) || 0));
+            liveDmOffsetY = Math.max(-320, Math.min(85, Number(savedOff.y) || 0));
+        }
+    } catch (_e) {}
+
+    function applyLiveDmPositionOffset(saveToLocal = false) {
+        const tf = (liveDmOffsetX === 0 && liveDmOffsetY === 0)
+            ? ''
+            : `translate(${liveDmOffsetX}px, ${liveDmOffsetY}px)`;
+        [liveDmOnstageToolbar, liveGiftComboSlotEl, liveChatScrollBox].forEach(el => {
+            if (el) el.style.transform = tf;
+        });
+        if (saveToLocal) {
+            try {
+                localStorage.setItem(LIVE_DM_OFFSET_STORAGE_KEY, JSON.stringify({ x: liveDmOffsetX, y: liveDmOffsetY }));
+            } catch (_e) {}
+        }
+    }
+    applyLiveDmPositionOffset(false);
+
+    // ★「碰了就有，不碰就没有」：仅当鼠标碰触/操作礼物槽、弹幕区或悬浮工具栏本身（或正在拖拽改大小/挪位置）时才显示工具栏与虚线框
+    let isDraggingDmSizeOrPos = false;
+    let dmZoneHoverCount = 0;
+    let dmZoneLeaveTimer = null;
+    const enterDmInteractiveZone = () => {
+        if (dmZoneLeaveTimer) {
+            clearTimeout(dmZoneLeaveTimer);
+            dmZoneLeaveTimer = null;
+        }
+        dmZoneHoverCount++;
+        if (liveBottomSectionEl) liveBottomSectionEl.classList.add('is-touching-dm-zone');
+    };
+    const leaveDmInteractiveZone = () => {
+        dmZoneHoverCount = Math.max(0, dmZoneHoverCount - 1);
+        if (dmZoneLeaveTimer) clearTimeout(dmZoneLeaveTimer);
+        dmZoneLeaveTimer = setTimeout(() => {
+            if (!isDraggingDmSizeOrPos && dmZoneHoverCount <= 0 && liveBottomSectionEl) {
+                liveBottomSectionEl.classList.remove('is-touching-dm-zone');
+            }
+        }, 90);
+    };
+    [liveDmOnstageToolbar, liveGiftComboSlotEl, liveChatScrollBox].forEach(zEl => {
+        if (!zEl) return;
+        zEl.addEventListener('mouseenter', enterDmInteractiveZone);
+        zEl.addEventListener('mouseleave', leaveDmInteractiveZone);
+    });
+
+    if (liveDmMoveHandle) {
+        liveDmMoveHandle.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            isDraggingDmSizeOrPos = true;
+            if (liveBottomSectionEl) liveBottomSectionEl.classList.add('is-touching-dm-zone');
+            if (liveChatScrollBox) liveChatScrollBox.classList.add('is-resizing-dm');
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const initX = liveDmOffsetX;
+            const initY = liveDmOffsetY;
+
+            const onMovePos = (ev) => {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                liveDmOffsetX = Math.max(-165, Math.min(165, Math.round(initX + dx)));
+                liveDmOffsetY = Math.max(-320, Math.min(85, Math.round(initY + dy)));
+                applyLiveDmPositionOffset(false);
+            };
+            const onUpPos = () => {
+                isDraggingDmSizeOrPos = false;
+                if (liveChatScrollBox) liveChatScrollBox.classList.remove('is-resizing-dm');
+                if (dmZoneHoverCount <= 0 && liveBottomSectionEl) {
+                    liveBottomSectionEl.classList.remove('is-touching-dm-zone');
+                }
+                window.removeEventListener('mousemove', onMovePos);
+                window.removeEventListener('mouseup', onUpPos);
+                applyLiveDmPositionOffset(true);
+            };
+            window.addEventListener('mousemove', onMovePos);
+            window.addEventListener('mouseup', onUpPos);
+        });
+    }
+
+    // 独立步进函数 1：单独放大/缩小「评论区框体区域」（宽度 + 行数 + 框体边距），绝不改变里面的弹幕文字字号
+    function stepLiveDmAreaOnly(dir, showMsg = true) {
+        const curWidth = inLiveDmAreaWidth ? (parseInt(inLiveDmAreaWidth.value, 10) || 93) : 93;
+        const curRows = getLiveMaxRowsVal();
+        const curBoxScale = getLiveDmBoxScalePct();
+        const nextWidth = Math.min(100, Math.max(45, curWidth + dir * 5));
+        const nextRows = Math.min(12, Math.max(2, curRows + (dir > 0 ? 1 : -1)));
+        const nextBoxScale = Math.min(180, Math.max(70, curBoxScale + dir * 5));
+        if (inLiveDmAreaWidth) inLiveDmAreaWidth.value = String(nextWidth);
+        if (inLiveDmMaxRows) inLiveDmMaxRows.value = String(nextRows);
+        if (inLiveDmBoxScale) inLiveDmBoxScale.value = String(nextBoxScale);
+        applyLiveDmScaleAndArea(nextRows !== curRows);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+        if (showMsg) {
+            window.showToast(`📦 评论区区域：宽${nextWidth}% · ${nextRows}行 · 框${nextBoxScale}%（弹幕文字大小保持 ${getLiveDmFontScalePct()}% 不变）`);
+        }
+    }
+
+    // 独立步进函数 2：单独放大/缩小「里面的弹幕文字字号」，绝不改变评论区框体宽高、行数与位置
+    function stepLiveDmFontOnly(deltaPct, showMsg = true) {
+        const curFont = getLiveDmFontScalePct();
+        const nextFont = Math.min(260, Math.max(60, curFont + deltaPct));
+        if (inLiveDmScale) inLiveDmScale.value = String(nextFont);
+        applyLiveDmScaleAndArea(false);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+        if (showMsg) {
+            window.showToast(`🔤 弹幕文字字号：${nextFont}%（评论区框体区域与位置保持不变）`);
+        }
+    }
+
+    if (liveDmResizeHandle && liveChatScrollBox) {
+        // 1) 按住「⤡ 拖区域」拖拽手柄：左右拖动调评论区框体宽度 (45%~100%)，上下拖动调评论区高度/行数 (2~12行)，绝不改里面的文字字号！
+        liveDmResizeHandle.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            isDraggingDmSizeOrPos = true;
+            if (liveBottomSectionEl) liveBottomSectionEl.classList.add('is-touching-dm-zone');
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const startWidth = inLiveDmAreaWidth ? (parseInt(inLiveDmAreaWidth.value, 10) || 93) : 93;
+            const startRows = getLiveMaxRowsVal();
+            liveChatScrollBox.classList.add('is-resizing-dm');
+
+            const onMove = (ev) => {
+                const dx = ev.clientX - startX;
+                const dy = startY - ev.clientY; // 向上拖拉增加高度/行数
+                const nextWidth = Math.min(100, Math.max(45, Math.round(startWidth + dx * 0.28)));
+                const nextRows = Math.min(12, Math.max(2, Math.round(startRows + dy / 20)));
+                if (inLiveDmAreaWidth) inLiveDmAreaWidth.value = String(nextWidth);
+                const prevRows = getLiveMaxRowsVal();
+                if (inLiveDmMaxRows) inLiveDmMaxRows.value = String(nextRows);
+                applyLiveDmScaleAndArea(nextRows !== prevRows);
+            };
+            const onUp = () => {
+                isDraggingDmSizeOrPos = false;
+                liveChatScrollBox.classList.remove('is-resizing-dm');
+                if (dmZoneHoverCount <= 0 && liveBottomSectionEl) {
+                    liveBottomSectionEl.classList.remove('is-touching-dm-zone');
+                }
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+                    triggerSaveStorage();
+                }
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+        });
+
+        // 2) 滚轮彻底分开：
+        //    - 在「第1排区域控制栏 / ⤡ 拖区域」滚动滚轮 -> 单独放大/缩小【评论区框体区域】
+        //    - 在「弹幕文字区 (#live-chat-scroll-box) / 第2排字号栏」滚动滚轮 -> 单独放大/缩小【里面的弹幕文字字号】
+        const handleAreaWheel = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            stepLiveDmAreaOnly(e.deltaY < 0 ? 1 : -1, false);
+        };
+        const handleFontWheel = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            stepLiveDmFontOnly(e.deltaY < 0 ? 5 : -5, false);
+        };
+        liveDmResizeHandle.addEventListener('wheel', handleAreaWheel, { passive: false });
+        if (liveDmOnstageToolbar) {
+            const areaRowEl = liveDmOnstageToolbar.querySelector('.is-area-row');
+            const fontRowEl = liveDmOnstageToolbar.querySelector('.is-font-row');
+            if (areaRowEl) areaRowEl.addEventListener('wheel', handleAreaWheel, { passive: false });
+            if (fontRowEl) fontRowEl.addEventListener('wheel', handleFontWheel, { passive: false });
+        }
+        liveChatScrollBox.addEventListener('wheel', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.live-row-inline-editor')) return;
+            handleFontWheel(e);
+        }, { passive: false });
+    }
+    [btnLiveAreaDown, btnLivePanelAreaDown].forEach(b => {
+        if (b) b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); stepLiveDmAreaOnly(-1, true); });
+    });
+    [btnLiveAreaUp, btnLivePanelAreaUp].forEach(b => {
+        if (b) b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); stepLiveDmAreaOnly(1, true); });
+    });
+    [btnLiveFontDown, btnLivePanelFontDown].forEach(b => {
+        if (b) b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); stepLiveDmFontOnly(-10, true); });
+    });
+    [btnLiveFontUp, btnLivePanelFontUp].forEach(b => {
+        if (b) b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); stepLiveDmFontOnly(10, true); });
+    });
+    applyLiveDmScaleAndArea(false);
+
+    const btnLiveCanvasZoomEdit = document.getElementById('btn-live-canvas-zoom-edit');
+    const btnLiveCanvasResetSize = document.getElementById('btn-live-canvas-reset-size');
+    const btnLiveHeaderZoomEdit = document.getElementById('btn-live-header-zoom-edit');
+    const btnLiveHeaderResetSize = document.getElementById('btn-live-header-reset-size');
+    const btnLiveDmZoom2 = document.getElementById('btn-live-dm-zoom-2');
+    const btnLiveDmReset2 = document.getElementById('btn-live-dm-reset-2');
+    const btnLiveToggleZoomEdit = document.getElementById('btn-live-toggle-zoom-edit');
+    const btnLiveCanvasSpdDown = document.getElementById('btn-live-canvas-spd-down');
+    const btnLiveCanvasSpdUp = document.getElementById('btn-live-canvas-spd-up');
+    const txtLiveCanvasSpd = document.getElementById('txt-live-canvas-spd');
+    const btnLiveCanvasAiDm = document.getElementById('btn-live-canvas-ai-dm');
+
+    function syncLiveZoomEditingUI(forceState = null) {
+        if (!liveBottomSectionEl) return false;
+        const nextOn = typeof forceState === 'boolean' ? forceState : !liveBottomSectionEl.classList.contains('is-zoom-editing');
+        liveBottomSectionEl.classList.toggle('is-zoom-editing', nextOn);
+        if (btnLiveCanvasZoomEdit) {
+            btnLiveCanvasZoomEdit.classList.toggle('is-active', nextOn);
+            btnLiveCanvasZoomEdit.textContent = nextOn ? '🔍收起' : '🔍';
+        }
+        if (btnLiveHeaderZoomEdit) {
+            btnLiveHeaderZoomEdit.textContent = nextOn ? '🔍 收起放大預覽' : '🔍 放大查看調細節';
+            btnLiveHeaderZoomEdit.style.background = nextOn ? 'linear-gradient(90deg, #f59e0b, #ec4899)' : 'linear-gradient(90deg, #0284c7, #7c3aed)';
+        }
+        if (btnLiveDmZoom2) {
+            btnLiveDmZoom2.textContent = nextOn ? '🔍 收起放大' : '🔍 放大查看';
+            btnLiveDmZoom2.style.background = nextOn ? 'linear-gradient(90deg, #f59e0b, #ec4899)' : 'linear-gradient(90deg, #0284c7, #7c3aed)';
+        }
+        if (btnLiveToggleZoomEdit) {
+            btnLiveToggleZoomEdit.textContent = nextOn ? '🔍收起放大' : '🔍放大查看细节';
+            btnLiveToggleZoomEdit.style.background = nextOn ? 'linear-gradient(90deg, #f59e0b, #ec4899)' : 'linear-gradient(90deg, #0284c7, #7c3aed)';
+        }
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+        return nextOn;
+    }
+    window.syncLiveZoomEditingUI = syncLiveZoomEditingUI;
+
+    function resetLiveDmPosOnly(e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        liveDmOffsetX = 0;
+        liveDmOffsetY = 0;
+        applyLiveDmPositionOffset(true);
+        window.showToast('✥ 已将评论区挪动位置归零（区域大小与文字字号保持不变）');
+    }
+
+    function resetLiveDmAreaOnly(e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        liveDmOffsetX = 0;
+        liveDmOffsetY = 0;
+        applyLiveDmPositionOffset(true);
+        if (inLiveDmAreaWidth) inLiveDmAreaWidth.value = '93';
+        if (inLiveDmMaxRows) inLiveDmMaxRows.value = '5';
+        if (inLiveDmBoxScale) inLiveDmBoxScale.value = '100';
+        applyLiveDmScaleAndArea(true);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        window.showToast(`📦 已单独重置评论区区域与位置（宽93%·5行·框100%），弹幕文字大小保持 ${getLiveDmFontScalePct()}% 不变`);
+    }
+
+    function resetLiveDmFontOnly(e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        if (inLiveDmScale) inLiveDmScale.value = '100';
+        applyLiveDmScaleAndArea(false);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        window.showToast('🔤 已单独还原弹幕文字为 100% 标准大小（评论区区域大小与位置保持不变）');
+    }
+
+    function resetLiveDmSizeAndZoom(e) {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        syncLiveZoomEditingUI(false);
+        liveDmOffsetX = 0;
+        liveDmOffsetY = 0;
+        applyLiveDmPositionOffset(true);
+        if (inLiveDmScale) inLiveDmScale.value = '100';
+        if (inLiveDmBoxScale) inLiveDmBoxScale.value = '100';
+        if (inLiveDmAreaWidth) inLiveDmAreaWidth.value = '93';
+        if (inLiveDmMaxRows) inLiveDmMaxRows.value = '5';
+        applyLiveDmScaleAndArea(true);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+        window.showToast('↺ 已全部重置：评论区标准区域（宽93%·5行·框100%）、默认位置与弹幕文字标准字号（100%）');
+    }
+
+    if (btnLiveResetDmPos) btnLiveResetDmPos.addEventListener('click', resetLiveDmPosOnly);
+    [btnLiveResetDmArea, txtLiveOnstageArea].forEach(b => {
+        if (b) b.addEventListener('click', resetLiveDmAreaOnly);
+    });
+    [btnLiveResetDmFont, txtLiveOnstageFont].forEach(b => {
+        if (b) b.addEventListener('click', resetLiveDmFontOnly);
+    });
+    [btnLiveResetDmSize, btnLiveCanvasResetSize, btnLiveHeaderResetSize, btnLiveDmReset2].forEach(rBtn => {
+        if (rBtn) rBtn.addEventListener('click', resetLiveDmSizeAndZoom);
+    });
+
+    const handleToggleZoomClick = (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        if (!isLiveRoomOpenNow() && typeof enterLayaLiveRoom === 'function') {
+            enterLayaLiveRoom();
+        }
+        const isNowZoom = syncLiveZoomEditingUI();
+        window.showToast(isNowZoom ? '🔍 已放大底部禮物與評論區，雙擊任意文字/勳章即可精修細節（點「↺ 重置大小」可一鍵還原）' : '✅ 已還原直播間標準預覽比例');
+    };
+    [btnLiveCanvasZoomEdit, btnLiveHeaderZoomEdit, btnLiveDmZoom2, btnLiveToggleZoomEdit].forEach(zBtn => {
+        if (zBtn) zBtn.addEventListener('click', handleToggleZoomClick);
+    });
+
+    function adjustLiveSpeedByStep(deltaStep) {
+        const cur = getLiveDmSpeedVal();
+        const next = Math.min(10, Math.max(0, cur + deltaStep));
+        if (inLiveDmSpeed) inLiveDmSpeed.value = String(next);
+        if (txtLiveDmSpeed) txtLiveDmSpeed.textContent = formatLiveDmSpeedLabel(next);
+        const spdBadgeTxt = next === 0 ? '⏸️靜止' : `⚡${next}檔`;
+        if (txtLiveCanvasSpd) txtLiveCanvasSpd.textContent = spdBadgeTxt;
+        if (txtLiveOnstageSpd) txtLiveOnstageSpd.textContent = spdBadgeTxt;
+        if (inLiveGiftSpeed) {
+            const curGiftSpd = getLiveGiftSpeedVal();
+            const nextGiftSpd = Math.min(10, Math.max(0, curGiftSpd + deltaStep));
+            inLiveGiftSpeed.value = String(nextGiftSpd);
+            if (txtLiveGiftSpeed) txtLiveGiftSpeed.textContent = formatLiveGiftSpeedLabel(nextGiftSpd);
+            if (swLiveAutoCycleGift) swLiveAutoCycleGift.checked = nextGiftSpd > 0;
+        }
+        if (swLiveAutoRollDm) swLiveAutoRollDm.checked = next > 0;
+        syncAutoGiftToggleBadgeUI();
+        if (next > 0) renderLiveChatBubbles(true);
+        restartLiveChatRollTimer();
+        restartLiveGiftAutoCycleTimer();
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        window.showToast(next === 0 ? '⏸️ 直播間評論與禮物已設為 0 檔：完全靜止不動' : `⚡ 直播間評論與禮物速度已調至：${formatLiveDmSpeedLabel(next)}`);
+    }
+
+    [btnLiveCanvasSpdDown, btnLiveOnstageSpdDown].forEach(b => {
+        if (b) {
+            b.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                adjustLiveSpeedByStep(-1);
+            });
+        }
+    });
+    [btnLiveCanvasSpdUp, btnLiveOnstageSpdUp].forEach(b => {
+        if (b) {
+            b.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                adjustLiveSpeedByStep(1);
+            });
+        }
+    });
+    if (btnLiveCanvasAiDm) {
+        btnLiveCanvasAiDm.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof autoMatchLiveDanmakuByVideoAI === 'function') {
+                autoMatchLiveDanmakuByVideoAI(true, null);
+            }
+        });
+    }
+
+    let isHoveringLiveChatBox = false;
+    if (liveChatScrollBox) {
+        liveChatScrollBox.addEventListener('mouseenter', () => { isHoveringLiveChatBox = true; });
+        liveChatScrollBox.addEventListener('mouseleave', () => { isHoveringLiveChatBox = false; });
+    }
+
+    // ★ 礼物弹窗连击数字跳动 + 自动弹出轮播下一位真人送礼 + 0~10档独立速度调节（0档完全静止固定不动，1~3档超级慢速，4~10档常速至狂暴）
+    const inLiveGiftSpeed = document.getElementById('in-live-gift-speed');
+    const txtLiveGiftSpeed = document.getElementById('txt-live-gift-speed');
+    const btnLiveGiftSpdPause = document.getElementById('btn-live-gift-spd-pause');
+    const btnLiveGiftSpdDown = document.getElementById('btn-live-gift-spd-down');
+    const btnLiveGiftSpdUp = document.getElementById('btn-live-gift-spd-up');
+    const btnLiveDmSpdPause = document.getElementById('btn-live-dm-spd-pause');
+    const txtLiveAutoGiftState = document.getElementById('txt-live-auto-gift-state');
+
+    // 0~10档礼物切换间隔与连击跳动间隔表（0档=静止，1档=25秒/个超级慢，2档=15秒/个极慢，3档=9秒/个慢速，5档=3.5秒/个标准）
+    const GIFT_SWITCH_MS_TABLE = [0, 25000, 15000, 9000, 5500, 3500, 2200, 1500, 1000, 700, 450];
+    const GIFT_BOUNCE_MS_TABLE = [0, 5500, 3500, 2200, 1300, 850, 550, 380, 280, 200, 150];
+    const GIFT_SPEED_DESC_TABLE = ['⏸️静止不动', '🐢超级慢', '🐢极慢速', '慢速弹出', '舒缓轮播', '标准弹出', '欢快连发', '高频刷礼', '狂飙刷礼', '大哥屠屏', '满屏暴击'];
+
+    function getLiveGiftSpeedVal() {
+        const raw = inLiveGiftSpeed ? parseInt(inLiveGiftSpeed.value, 10) : 5;
+        return Math.min(10, Math.max(0, Number.isNaN(raw) ? 5 : raw));
+    }
+
+    function formatLiveGiftSpeedLabel(lv) {
+        const clamped = Math.min(10, Math.max(0, Number.isNaN(parseInt(lv, 10)) ? 5 : parseInt(lv, 10)));
+        if (clamped === 0) {
+            return '0档 · ⏸️ 静止不动 (固定不弹)';
+        }
+        const secStr = (GIFT_SWITCH_MS_TABLE[clamped] / 1000).toFixed(1).replace(/\.0$/, '');
+        return `${clamped}档 · ${secStr}秒/个 (${GIFT_SPEED_DESC_TABLE[clamped]})`;
+    }
+
+    const GIFT_COMBO_STEP_SEQ = ['x1', 'x2', 'x5', 'x9', 'x18', 'x52', 'x66', 'x99', 'x188', 'x520'];
+    function bumpLiveGiftComboOnce() {
+        if (!liveGiftComboNum || isEditingGiftBanner) return;
+        const { minQty, maxQty } = getLiveGiftQtyRange();
+        const curTxt = (liveGiftComboNum.textContent || ('x' + minQty)).trim();
+        const curNum = parseInt(curTxt.replace(/[^\d]/g, ''), 10) || minQty;
+        const nextTxt = getNextGiftComboInRange(curNum, 1);
+        liveGiftComboNum.textContent = nextTxt;
+        if (inLiveGiftCount) inLiveGiftCount.value = nextTxt;
+        if (minQty >= maxQty) {
+            return;
+        }
+        liveGiftComboNum.classList.remove('is-bouncing');
+        void liveGiftComboNum.offsetWidth;
+        liveGiftComboNum.classList.add('is-bouncing');
+        if (liveGiftItemIcon) {
+            liveGiftItemIcon.classList.remove('is-bouncing');
+            void liveGiftItemIcon.offsetWidth;
+            liveGiftItemIcon.classList.add('is-bouncing');
+        }
+        if (liveGiftComboBanner && !liveGiftComboBanner.classList.contains('gift-slide-out')) {
+            liveGiftComboBanner.classList.remove('gift-slide-in', 'is-combo-pulse');
+            void liveGiftComboBanner.offsetWidth;
+            liveGiftComboBanner.classList.add('is-combo-pulse');
+        }
+    }
+
+    // ★ 送礼停留时间（默认1秒）、消失过渡时间（默认0.4秒）与两次送礼随机空窗间隔（默认1~3秒没人送礼）配置与状态机
+    const GIFT_EMPTY_GAP_STORAGE_KEY = 'LAYA_LIVE_GIFT_EMPTY_GAP_V3';
+    try {
+        const savedGapCfg = JSON.parse(localStorage.getItem(GIFT_EMPTY_GAP_STORAGE_KEY) || 'null');
+        if (savedGapCfg && typeof savedGapCfg === 'object') {
+            if (swLiveGiftEmptyGap && typeof savedGapCfg.enabled === 'boolean') {
+                swLiveGiftEmptyGap.checked = savedGapCfg.enabled;
+            }
+            if (inLiveGiftStaySec && savedGapCfg.staySec !== undefined) {
+                inLiveGiftStaySec.value = String(Math.max(0.3, Math.min(60, parseFloat(savedGapCfg.staySec) || 1.0)));
+            }
+            if (inLiveGiftFadeSec && savedGapCfg.fadeSec !== undefined) {
+                inLiveGiftFadeSec.value = String(Math.max(0.1, Math.min(5, parseFloat(savedGapCfg.fadeSec) || 0.4)));
+            }
+            if (inLiveGiftGapMin && savedGapCfg.gapMinSec !== undefined) {
+                inLiveGiftGapMin.value = String(Math.max(0, Math.min(300, parseFloat(savedGapCfg.gapMinSec) || 0)));
+            }
+            if (inLiveGiftGapMax && savedGapCfg.gapMaxSec !== undefined) {
+                inLiveGiftGapMax.value = String(Math.max(0, Math.min(300, parseFloat(savedGapCfg.gapMaxSec) || 0)));
+            }
+        } else {
+            if (swLiveGiftEmptyGap) swLiveGiftEmptyGap.checked = true;
+            if (inLiveGiftStaySec) inLiveGiftStaySec.value = '1.0';
+            if (inLiveGiftFadeSec) inLiveGiftFadeSec.value = '0.4';
+            if (inLiveGiftGapMin) inLiveGiftGapMin.value = '1.0';
+            if (inLiveGiftGapMax) inLiveGiftGapMax.value = '3.0';
+        }
+    } catch (_gapErr) {}
+
+    function getLiveGiftEmptyGapConfig() {
+        const enabled = !swLiveGiftEmptyGap || swLiveGiftEmptyGap.checked;
+        const rawStay = inLiveGiftStaySec ? parseFloat(inLiveGiftStaySec.value) : 1.0;
+        const rawFade = inLiveGiftFadeSec ? parseFloat(inLiveGiftFadeSec.value) : 0.4;
+        const rawMin = inLiveGiftGapMin ? parseFloat(inLiveGiftGapMin.value) : 1.0;
+        const rawMax = inLiveGiftGapMax ? parseFloat(inLiveGiftGapMax.value) : 3.0;
+        const cleanStay = Math.max(0.3, Math.min(60, Number.isNaN(rawStay) ? 1.0 : rawStay));
+        const cleanFade = Math.max(0.1, Math.min(5, Number.isNaN(rawFade) ? 0.4 : rawFade));
+        const cleanMin = Math.max(0, Math.min(300, Number.isNaN(rawMin) ? 1.0 : rawMin));
+        const cleanMax = Math.max(0, Math.min(300, Number.isNaN(rawMax) ? 3.0 : rawMax));
+        return {
+            enabled,
+            staySec: cleanStay,
+            fadeSec: cleanFade,
+            gapMinSec: Math.min(cleanMin, cleanMax),
+            gapMaxSec: Math.max(cleanMin, cleanMax)
+        };
+    }
+
+    function saveLiveGiftEmptyGapConfig() {
+        const cfg = getLiveGiftEmptyGapConfig();
+        try {
+            localStorage.setItem(GIFT_EMPTY_GAP_STORAGE_KEY, JSON.stringify(cfg));
+        } catch (_e) {}
+    }
+
+    let isGiftInEmptyGapNow = false;
+    let isGiftFadingOutNow = false;
+    let giftEmptyGapPhaseTimer = null;
+    let giftFadeOutPhaseTimer = null;
+
+    function updateGiftGapStatusBadge() {
+        const cfg = getLiveGiftEmptyGapConfig();
+        if (liveGiftComboBanner) {
+            liveGiftComboBanner.style.setProperty('--gift-fade-out-sec', `${cfg.fadeSec}s`);
+        }
+        if (!txtLiveGiftGapStatus) return;
+        if (!cfg.enabled || cfg.gapMaxSec <= 0) {
+            txtLiveGiftGapStatus.textContent = `(🎁 停留${cfg.staySec}s · 消失${cfg.fadeSec}s · 0s空窗连弹)`;
+            txtLiveGiftGapStatus.style.color = '#93c5fd';
+            return;
+        }
+        if (isGiftInEmptyGapNow || isGiftFadingOutNow) {
+            txtLiveGiftGapStatus.textContent = `(🙈 间隔空窗中 · 没人送礼 ${cfg.gapMinSec}~${cfg.gapMaxSec}s)`;
+            txtLiveGiftGapStatus.style.color = '#fde047';
+        } else {
+            txtLiveGiftGapStatus.textContent = `(🎁 停留${cfg.staySec}s · 消失${cfg.fadeSec}s · 间隔${cfg.gapMinSec}~${cfg.gapMaxSec}s)`;
+            txtLiveGiftGapStatus.style.color = '#a7f3d0';
+        }
+    }
+
+    function setGiftEmptyGapVisualState(inGap, fadingOut = false) {
+        isGiftInEmptyGapNow = !!inGap;
+        isGiftFadingOutNow = !!fadingOut;
+        const cfg = getLiveGiftEmptyGapConfig();
+        if (liveGiftComboBanner) {
+            liveGiftComboBanner.style.setProperty('--gift-fade-out-sec', `${cfg.fadeSec}s`);
+            if (isGiftInEmptyGapNow) {
+                liveGiftComboBanner.dataset.inEmptyGap = 'true';
+                liveGiftComboBanner.classList.remove('gift-slide-in', 'is-combo-pulse', 'gift-slide-out');
+                liveGiftComboBanner.classList.add('is-in-empty-gap');
+            } else if (isGiftFadingOutNow) {
+                liveGiftComboBanner.dataset.inEmptyGap = 'fading';
+                liveGiftComboBanner.classList.remove('gift-slide-in', 'is-combo-pulse', 'is-in-empty-gap');
+                liveGiftComboBanner.classList.add('gift-slide-out');
+            } else {
+                delete liveGiftComboBanner.dataset.inEmptyGap;
+                liveGiftComboBanner.classList.remove('is-in-empty-gap', 'gift-slide-out');
+            }
+        }
+        if (btnLiveToggleGiftGapNow) {
+            btnLiveToggleGiftGapNow.textContent = (isGiftInEmptyGapNow || isGiftFadingOutNow) ? '🎁 立即弹出礼物' : '🙈 立即空窗/弹出';
+        }
+        updateGiftGapStatusBadge();
+    }
+
+    function pickRandomGiftEmptyGapMs() {
+        const cfg = getLiveGiftEmptyGapConfig();
+        if (!cfg.enabled || cfg.gapMaxSec <= 0) return 0;
+        const minMs = Math.round(cfg.gapMinSec * 1000);
+        const maxMs = Math.round(cfg.gapMaxSec * 1000);
+        if (maxMs <= minMs) return minMs;
+        return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
+    }
+
+    function syncAutoGiftToggleBadgeUI() {
+        const giftSpdLv = getLiveGiftSpeedVal();
+        const isOn = (!swLiveAutoCycleGift || swLiveAutoCycleGift.checked) && giftSpdLv > 0;
+        if (txtLiveAutoGiftState) {
+            txtLiveAutoGiftState.textContent = isOn ? '自动弹出轮播中' : '⏸️ 已固定静止(点此开启)';
+        }
+        updateGiftGapStatusBadge();
+    }
+
+    function restartLiveGiftAutoCycleTimer() {
+        if (liveGiftComboTimer) {
+            clearInterval(liveGiftComboTimer);
+            liveGiftComboTimer = null;
+        }
+        if (liveGiftComboBounceTimer) {
+            clearInterval(liveGiftComboBounceTimer);
+            liveGiftComboBounceTimer = null;
+        }
+        if (giftEmptyGapPhaseTimer) {
+            clearTimeout(giftEmptyGapPhaseTimer);
+            giftEmptyGapPhaseTimer = null;
+        }
+        if (giftFadeOutPhaseTimer) {
+            clearTimeout(giftFadeOutPhaseTimer);
+            giftFadeOutPhaseTimer = null;
+        }
+        const giftSpdLv = getLiveGiftSpeedVal();
+        if (txtLiveGiftSpeed) {
+            txtLiveGiftSpeed.textContent = formatLiveGiftSpeedLabel(giftSpdLv);
+        }
+        syncAutoGiftToggleBadgeUI();
+        if (giftSpdLv <= 0) {
+            setGiftEmptyGapVisualState(false, false);
+            return;
+        }
+        if (!swLiveAutoCycleGift || swLiveAutoCycleGift.checked) {
+            const bounceComboMs = Math.min(480, GIFT_BOUNCE_MS_TABLE[giftSpdLv] || 420);
+
+            liveGiftComboBounceTimer = setInterval(() => {
+                if (!isLiveRoomOpenNow() || isEditingGiftBanner) return;
+                if (swLiveAutoCycleGift && !swLiveAutoCycleGift.checked) return;
+                if (getLiveGiftSpeedVal() <= 0) return;
+                if (isGiftInEmptyGapNow || isGiftFadingOutNow) return; // 消失中或空窗期不跳动连击
+                bumpLiveGiftComboOnce();
+            }, bounceComboMs);
+
+            // 统一 3 阶段送礼循环：[1. 展示停留 staySec 秒 (默认1秒)] -> [2. 淡出消失 fadeSec 秒 (默认0.4秒)] -> [3. 无人送礼空窗间隔 gapMin~gapMax 秒] -> [弹出下一位全新头像/名字/礼物]
+            setGiftEmptyGapVisualState(false, false);
+            const runStayFadeEmptyLoop = () => {
+                if (giftEmptyGapPhaseTimer) { clearTimeout(giftEmptyGapPhaseTimer); giftEmptyGapPhaseTimer = null; }
+                if (giftFadeOutPhaseTimer) { clearTimeout(giftFadeOutPhaseTimer); giftFadeOutPhaseTimer = null; }
+
+                const curCfg = getLiveGiftEmptyGapConfig();
+                const curSpdLv = getLiveGiftSpeedVal();
+                if (curSpdLv <= 0 || (swLiveAutoCycleGift && !swLiveAutoCycleGift.checked)) {
+                    setGiftEmptyGapVisualState(false, false);
+                    return;
+                }
+
+                const stayMs = Math.max(300, Math.round(curCfg.staySec * 1000));
+                const fadeMs = Math.max(100, Math.round(curCfg.fadeSec * 1000));
+
+                // 阶段 1：送礼停留 stayMs（默认 1.0 秒）
+                giftEmptyGapPhaseTimer = setTimeout(() => {
+                    if (!isLiveRoomOpenNow() || isEditingGiftBanner) {
+                        runStayFadeEmptyLoop();
+                        return;
+                    }
+                    // 阶段 2：停留结束，开始淡出消失（耗时 fadeMs，默认 0.4 秒）
+                    setGiftEmptyGapVisualState(false, true);
+
+                    giftFadeOutPhaseTimer = setTimeout(() => {
+                        giftFadeOutPhaseTimer = null;
+                        if (!isLiveRoomOpenNow() || isEditingGiftBanner) {
+                            setGiftEmptyGapVisualState(false, false);
+                            runStayFadeEmptyLoop();
+                            return;
+                        }
+                        const gapMs = pickRandomGiftEmptyGapMs();
+                        if (gapMs <= 50) {
+                            // 0 秒空窗：消失后立即弹出下一位不同头像、不同名字、不同礼物的人
+                            setGiftEmptyGapVisualState(false, false);
+                            pickAndApplyNextUniqueGiftBundle(true);
+                            runStayFadeEmptyLoop();
+                            return;
+                        }
+                        // 阶段 3：完全隐去，进入「没人送礼物」空窗间隔期（耗时 gapMs）
+                        setGiftEmptyGapVisualState(true, false);
+                        giftEmptyGapPhaseTimer = setTimeout(() => {
+                            // 空窗期结束：立即换下一位真人头像 + 不同名字 + 不同礼物滑入！
+                            setGiftEmptyGapVisualState(false, false);
+                            if (isLiveRoomOpenNow() && !isEditingGiftBanner) {
+                                pickAndApplyNextUniqueGiftBundle(true);
+                            }
+                            runStayFadeEmptyLoop();
+                        }, gapMs);
+                    }, fadeMs);
+                }, stayMs);
+            };
+            runStayFadeEmptyLoop();
+        } else {
+            setGiftEmptyGapVisualState(false, false);
+        }
+    }
+
+    // 绑定送礼停留时间、消失时间、空窗间隔开关、最短/最长间隔秒数与一键预设按钮
+    if (swLiveGiftEmptyGap) {
+        swLiveGiftEmptyGap.addEventListener('change', () => {
+            saveLiveGiftEmptyGapConfig();
+            restartLiveGiftAutoCycleTimer();
+            const cfg = getLiveGiftEmptyGapConfig();
+            window.showToast(cfg.enabled
+                ? (`⏱️ 已开启送完消失+随机间隔：停留 ${cfg.staySec}s -> 消失 ${cfg.fadeSec}s -> 间隔 ${cfg.gapMinSec}~${cfg.gapMaxSec}s`)
+                : (`🎁 已设为 0 秒间隔连弹：停留 ${cfg.staySec}s -> 消失 ${cfg.fadeSec}s 后立即弹下一位`));
+        });
+    }
+    [inLiveGiftStaySec, inLiveGiftFadeSec, inLiveGiftGapMin, inLiveGiftGapMax].forEach(inp => {
+        if (!inp) return;
+        inp.addEventListener('change', () => {
+            const cfg = getLiveGiftEmptyGapConfig();
+            if (inLiveGiftStaySec) inLiveGiftStaySec.value = String(cfg.staySec);
+            if (inLiveGiftFadeSec) inLiveGiftFadeSec.value = String(cfg.fadeSec);
+            if (inLiveGiftGapMin) inLiveGiftGapMin.value = String(cfg.gapMinSec);
+            if (inLiveGiftGapMax) inLiveGiftGapMax.value = String(cfg.gapMaxSec);
+            saveLiveGiftEmptyGapConfig();
+            restartLiveGiftAutoCycleTimer();
+            window.showToast(`⏱️ 送礼节奏已更新：停留 ${cfg.staySec}s · 消失 ${cfg.fadeSec}s · 间隔 ${cfg.gapMinSec}~${cfg.gapMaxSec}s`);
+        });
+        inp.addEventListener('input', () => {
+            saveLiveGiftEmptyGapConfig();
+            updateGiftGapStatusBadge();
+        });
+    });
+    if (giftGapPresetBtns && giftGapPresetBtns.length > 0) {
+        giftGapPresetBtns.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const gStay = parseFloat(btn.getAttribute('data-stay') || '1.0');
+                const gFade = parseFloat(btn.getAttribute('data-fade') || '0.4');
+                const gMin = parseFloat(btn.getAttribute('data-gap-min') || '0');
+                const gMax = parseFloat(btn.getAttribute('data-gap-max') || '0');
+                if (inLiveGiftStaySec) inLiveGiftStaySec.value = String(gStay);
+                if (inLiveGiftFadeSec) inLiveGiftFadeSec.value = String(gFade);
+                if (gMax <= 0) {
+                    if (swLiveGiftEmptyGap) swLiveGiftEmptyGap.checked = false;
+                    if (inLiveGiftGapMin) inLiveGiftGapMin.value = '0';
+                    if (inLiveGiftGapMax) inLiveGiftGapMax.value = '0';
+                } else {
+                    if (swLiveGiftEmptyGap) swLiveGiftEmptyGap.checked = true;
+                    if (inLiveGiftGapMin) inLiveGiftGapMin.value = String(gMin);
+                    if (inLiveGiftGapMax) inLiveGiftGapMax.value = String(gMax);
+                }
+                saveLiveGiftEmptyGapConfig();
+                restartLiveGiftAutoCycleTimer();
+                window.showToast(gMax <= 0
+                    ? `🎁 已切换为「连弹模式」：停留 ${gStay}s · 消失 ${gFade}s · 0秒间隔`
+                    : `⏱️ 已切换送礼节奏：停留 ${gStay}s · 消失 ${gFade}s · 间隔 ${gMin}~${gMax}s`);
+            });
+        });
+    }
+    if (btnLiveToggleGiftGapNow) {
+        btnLiveToggleGiftGapNow.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!isGiftInEmptyGapNow && !isGiftFadingOutNow) {
+                setGiftEmptyGapVisualState(true, false);
+                window.showToast('🙈 已立即隐藏礼物条进入「没人送礼物」空窗状态');
+            } else {
+                setGiftEmptyGapVisualState(false, false);
+                pickAndApplyNextUniqueGiftBundle(true);
+                restartLiveGiftAutoCycleTimer();
+                window.showToast('🎁 已立即弹出下一位全新送礼人');
+            }
+        });
+    }
+
+    function setLiveGiftSpeedLevel(nextLv, showToastMsg = true) {
+        const parsed = parseInt(nextLv, 10);
+        const lv = Math.min(10, Math.max(0, Number.isNaN(parsed) ? 5 : parsed));
+        if (inLiveGiftSpeed) inLiveGiftSpeed.value = String(lv);
+        if (txtLiveGiftSpeed) txtLiveGiftSpeed.textContent = formatLiveGiftSpeedLabel(lv);
+        if (lv === 0) {
+            if (swLiveAutoCycleGift) swLiveAutoCycleGift.checked = false;
+        } else {
+            if (swLiveAutoCycleGift && !swLiveAutoCycleGift.checked) {
+                swLiveAutoCycleGift.checked = true;
+            }
+        }
+        syncAutoGiftToggleBadgeUI();
+        restartLiveGiftAutoCycleTimer();
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+        if (showToastMsg) {
+            window.showToast(lv === 0 ? '⏸️ 禮物小彈窗已設為 0 檔：完全固定靜止不動' : `🎁 禮物彈出與連擊速度已設為：${formatLiveGiftSpeedLabel(lv)}`);
+        }
+    }
+
+    if (inLiveGiftSpeed) {
+        inLiveGiftSpeed.addEventListener('input', () => {
+            setLiveGiftSpeedLevel(inLiveGiftSpeed.value, false);
+        });
+    }
+    if (btnLiveGiftSpdPause) {
+        btnLiveGiftSpdPause.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setLiveGiftSpeedLevel(0, true);
+        });
+    }
+    if (btnLiveGiftSpdDown) {
+        btnLiveGiftSpdDown.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setLiveGiftSpeedLevel(getLiveGiftSpeedVal() - 1, true);
+        });
+    }
+    if (btnLiveGiftSpdUp) {
+        btnLiveGiftSpdUp.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const cur = getLiveGiftSpeedVal();
+            setLiveGiftSpeedLevel(cur <= 0 ? 1 : cur + 1, true);
+        });
+    }
+    if (swLiveAutoCycleGift) {
+        swLiveAutoCycleGift.addEventListener('change', () => {
+            if (swLiveAutoCycleGift.checked && getLiveGiftSpeedVal() <= 0) {
+                if (inLiveGiftSpeed) inLiveGiftSpeed.value = '3';
+            }
+            syncAutoGiftToggleBadgeUI();
+            restartLiveGiftAutoCycleTimer();
+            window.showToast(swLiveAutoCycleGift.checked ? '🔄 已開啟禮物彈窗自動輪播與連擊跳動' : '⏸️ 已固定當前禮物彈窗（完全靜止不動）');
+        });
     }
 
     function restartLiveChatRollTimer() {
@@ -9140,27 +15047,134 @@ window.switchRightTab = function (mode) {
             clearInterval(liveChatRollTimer);
             liveChatRollTimer = null;
         }
-        if (!renderTarget || !renderTarget.classList.contains('dy-live-open')) return;
+        if (liveJoinTickerTimer) {
+            clearInterval(liveJoinTickerTimer);
+            liveJoinTickerTimer = null;
+        }
+
         const speedLv = getLiveDmSpeedVal();
-        const intervalMs = Math.max(700, 2600 - speedLv * 180);
-        liveChatRollTimer = setInterval(() => {
-            if (liveDmVisible) {
-                renderLiveChatBubbles(true);
+        if (txtLiveDmSpeed) {
+            txtLiveDmSpeed.textContent = formatLiveDmSpeedLabel(speedLv);
+        }
+        const spdBadgeLabel = speedLv === 0 ? '⏸️靜止' : `⚡${speedLv}檔`;
+        if (txtLiveCanvasSpd) {
+            txtLiveCanvasSpd.textContent = spdBadgeLabel;
+        }
+        if (txtLiveOnstageSpd) {
+            txtLiveOnstageSpd.textContent = spdBadgeLabel;
+        }
+        if (speedLv <= 0) {
+            return;
+        }
+        if (!swLiveAutoRollDm || swLiveAutoRollDm.checked) {
+            const intervalMs = getLiveDmIntervalMs(speedLv);
+            if (intervalMs > 0) {
+                liveChatRollTimer = setInterval(() => {
+                    if (isLiveRoomOpenNow() && liveDmVisible && getLiveDmSpeedVal() > 0 && (!swLiveAutoRollDm || swLiveAutoRollDm.checked)) {
+                        renderLiveChatBubbles(true);
+                    }
+                }, intervalMs);
             }
-        }, intervalMs);
+        }
+
+        const joinIntervalMs = getLiveJoinIntervalMs(speedLv);
+        if (joinIntervalMs > 0 && (!swLiveAutoRollDm || swLiveAutoRollDm.checked)) {
+            liveJoinTickerTimer = setInterval(() => {
+                if (isLiveRoomOpenNow() && liveDmVisible && liveEditingDmIdx === null && getLiveDmSpeedVal() > 0 && (!swLiveAutoRollDm || swLiveAutoRollDm.checked)) {
+                    renderLiveJoinTicker(true);
+                }
+            }, joinIntervalMs);
+        }
+    }
+    if (btnLiveDmSpdPause) {
+        btnLiveDmSpdPause.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (inLiveDmSpeed) inLiveDmSpeed.value = '0';
+            if (swLiveAutoRollDm) swLiveAutoRollDm.checked = false;
+            restartLiveChatRollTimer();
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            window.showToast('⏸️ 公屏彈幕已設為 0 檔：完全靜止固定不動');
+        });
+    }
+    if (swLiveAutoRollDm) {
+        swLiveAutoRollDm.addEventListener('change', () => {
+            if (swLiveAutoRollDm.checked && getLiveDmSpeedVal() <= 0) {
+                if (inLiveDmSpeed) inLiveDmSpeed.value = '3';
+            }
+            restartLiveChatRollTimer();
+            window.showToast(swLiveAutoRollDm.checked ? '🔄 已開啟公屏彈幕自動滾動' : '⏸️ 已固定公屏彈幕展示（文字完全靜止不再滾動）');
+        });
+    }
+
+    // ★ 仅当用户在暂停状态下手动拖动底部视频时间轴游标时，才按需联动预览；正常播放时严格按照用户设定的 0~10 档定时器速度运行（支持超级慢与完全静止）
+    window.__onLiveVideoProgressSync = function (curTimeSec, isPaused) {
+        if (!isLiveRoomOpenNow() || !isPaused) return;
+        const t = Number(curTimeSec) || 0;
+        if (lastLiveVideoSyncTime < 0) {
+            lastLiveVideoSyncTime = t;
+            return;
+        }
+        const diff = Math.abs(t - lastLiveVideoSyncTime);
+        if (diff >= 0.35) {
+            lastLiveVideoSyncTime = t;
+            if (liveDmVisible && getLiveDmSpeedVal() > 0 && (!swLiveAutoRollDm || swLiveAutoRollDm.checked)) {
+                renderLiveChatBubbles(true);
+                renderLiveJoinTicker(true);
+            }
+        }
+    };
+
+    const previewVidForLiveSync = document.getElementById('preview-video');
+    if (previewVidForLiveSync) {
+        previewVidForLiveSync.addEventListener('seeking', () => {
+            if (typeof window.__onLiveVideoProgressSync === 'function') {
+                window.__onLiveVideoProgressSync(previewVidForLiveSync.currentTime || 0, true);
+            }
+        });
+        previewVidForLiveSync.addEventListener('ratechange', () => {
+            if (isLiveRoomOpenNow()) {
+                restartLiveChatRollTimer();
+                restartLiveGiftAutoCycleTimer();
+            }
+        });
+    }
+    const inProgressSliderForLive = document.getElementById('in-progress');
+    if (inProgressSliderForLive) {
+        inProgressSliderForLive.addEventListener('input', () => {
+            if (typeof window.__onLiveVideoProgressSync === 'function') {
+                window.__onLiveVideoProgressSync(parseFloat(inProgressSliderForLive.value) || 0, true);
+            }
+        });
     }
 
     function startLiveRoomAnimations() {
+        liveRollTickCount = 0;
+        liveDmVisible = true;
+        liveEditingDmIdx = null;
+        if (liveChatList) liveChatList.style.opacity = '1';
+        if (liveJoinTickerRow) liveJoinTickerRow.style.opacity = '1';
+        if (typeof applyAllLiveElementVisibility === 'function') {
+            applyAllLiveElementVisibility();
+        } else {
+            if (liveSysNoticeEl) {
+                liveSysNoticeEl.style.display = (!swLiveShowNotice || swLiveShowNotice.checked) ? '' : 'none';
+            }
+            if (liveRoomWelcomeEl) {
+                liveRoomWelcomeEl.style.display = (!swLiveShowWelcome || swLiveShowWelcome.checked) ? '' : 'none';
+            }
+        }
+        applyLiveGiftBannerState(false, false);
         renderLiveChatBubbles(false);
-        initLiveFlyDanmakuParticles();
-        if (liveFlyDmRaf) cancelAnimationFrame(liveFlyDmRaf);
-        liveFlyDmRaf = requestAnimationFrame(stepLiveFlyDanmaku);
+        renderLiveJoinTicker(false);
         restartLiveChatRollTimer();
+        restartLiveHeartTimer();
+        restartLiveGiftAutoCycleTimer();
 
-        if (liveHeartTimer) clearInterval(liveHeartTimer);
-        spawnSingleLiveHeart();
-        setTimeout(spawnSingleLiveHeart, 350);
-        liveHeartTimer = setInterval(spawnSingleLiveHeart, 780);
+        if (liveHeaderFlipTimer) {
+            clearInterval(liveHeaderFlipTimer);
+            liveHeaderFlipTimer = null;
+        }
     }
 
     function stopLiveRoomAnimations() {
@@ -9172,16 +15186,65 @@ window.switchRightTab = function (mode) {
             clearInterval(liveChatRollTimer);
             liveChatRollTimer = null;
         }
+        if (liveJoinTickerTimer) {
+            clearInterval(liveJoinTickerTimer);
+            liveJoinTickerTimer = null;
+        }
         if (liveHeartTimer) {
             clearInterval(liveHeartTimer);
             liveHeartTimer = null;
         }
+        if (liveGiftComboTimer) {
+            clearInterval(liveGiftComboTimer);
+            liveGiftComboTimer = null;
+        }
+        if (liveGiftComboBounceTimer) {
+            clearInterval(liveGiftComboBounceTimer);
+            liveGiftComboBounceTimer = null;
+        }
+        if (giftEmptyGapPhaseTimer) {
+            clearTimeout(giftEmptyGapPhaseTimer);
+            giftEmptyGapPhaseTimer = null;
+        }
+        if (giftFadeOutPhaseTimer) {
+            clearTimeout(giftFadeOutPhaseTimer);
+            giftFadeOutPhaseTimer = null;
+        }
+        if (liveHeaderFlipTimer) {
+            clearInterval(liveHeaderFlipTimer);
+            liveHeaderFlipTimer = null;
+        }
+        syncLiveZoomEditingUI(false);
     }
 
-    // 进入 Laya 直播页面（满足：1.手机竖屏9:16 + 2.顶部点了「直播」 + 3.下方视频区被点击）
-    function enterLayaLiveRoom() {
+    // ★ 右侧编辑栏瞬间跳转并高亮【🔴 直播间专属设置】卡片（置顶对齐）
+    function scrollToLiveSettingsCardImmediately(targetSubSelector = '#card-dy-live-settings') {
+        const panelDyEl = document.getElementById('panel-dy-settings');
+        if (panelDyEl) panelDyEl.classList.add('live-priority-order');
+        if (typeof window.locateSidebarControl === 'function') {
+            window.locateSidebarControl({
+                tab: 'dy',
+                cardId: 'card-dy-live-settings',
+                targetSelector: targetSubSelector || '#card-dy-live-settings',
+                highlightSelector: targetSubSelector || '#card-dy-live-settings'
+            });
+            return;
+        }
+        if (typeof window.switchRightTab === 'function') {
+            window.switchRightTab('dy');
+        }
+        if (typeof setActiveQuickAccessItem === 'function') {
+            setActiveQuickAccessItem('card-dy-live-settings', true);
+        }
+    }
+
+    // 进入 Laya 直播页面（点顶部「直播」立即进入，自动开启礼物轮播、点赞飘心与公屏滚动，且右侧瞬间跳到【直播间专属设置】）
+    function enterLayaLiveRoom(opts = {}) {
         if (!window.__ENABLE_LAYA_LIVE_ENTRY) return;
-        if (!renderTarget || !renderTarget.classList.contains('mode-mobile-port')) return;
+        if (!renderTarget) return;
+        if (!renderTarget.classList.contains('mode-mobile-port') && window.PlayerEngine && typeof window.PlayerEngine.activateViewportMode === 'function') {
+            window.PlayerEngine.activateViewportMode('mode-mobile-port');
+        }
         window.__layaLiveTabArmed = false;
         if (liveArmedTipEl) liveArmedTipEl.style.display = 'none';
         if (topNavBounceTimer) {
@@ -9189,40 +15252,89 @@ window.switchRightTab = function (mode) {
             topNavBounceTimer = null;
         }
 
-        // 若评论区打开则先收起
-        renderTarget.classList.remove('dy-comment-open', 'dy-comment-expanded');
+        // 若评论区打开则先收起，并切换为直播间内页态
+        renderTarget.classList.remove('dy-comment-open', 'dy-comment-expanded', 'dy-live-preview');
         renderTarget.classList.add('dy-live-open');
+        const panelDyEl = document.getElementById('panel-dy-settings');
+        if (panelDyEl) panelDyEl.classList.add('live-priority-order');
         if (liveOverlayEl) liveOverlayEl.style.display = 'flex';
+        syncLiveAudienceAvatars(0);
 
         // 保持本软件原有的顶部标签栏亮在「直播」(index 2)
         document.querySelectorAll('#laya-app-nav-tabs .laya-app-nav-item').forEach((el, idx) => el.classList.toggle('active', idx === 2));
         document.querySelectorAll('.laya-nav-tabs > span').forEach((el, idx) => el.classList.toggle('active', idx === 2));
+        document.querySelectorAll('.dy-top-tabs > span').forEach((el, idx) => el.classList.toggle('active', idx === 2));
 
         if (window.PlayerEngine && typeof window.PlayerEngine.updateTransform === 'function') {
             setTimeout(() => window.PlayerEngine.updateTransform(), 25);
         }
         startLiveRoomAnimations();
-
-        // 自动展开右侧「竖屏社区」面板并定位到直播设置卡片
-        const dySideTabBtn = document.querySelector('.sidebar-tabs .s-tab[data-target="panel-dy-settings"]');
-        if (dySideTabBtn && !dySideTabBtn.classList.contains('active')) {
-            dySideTabBtn.click();
+        if (!opts || !opts.preserveScroll) {
+            scrollToLiveSettingsCardImmediately();
+        } else {
+            if (typeof window.switchRightTab === 'function') window.switchRightTab('dy');
+            if (typeof setActiveQuickAccessItem === 'function') setActiveQuickAccessItem('card-dy-live-settings', true);
         }
-        const liveCard = document.getElementById('card-dy-live-settings');
-        if (liveCard && typeof liveCard.scrollIntoView === 'function') {
-            setTimeout(() => liveCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
         }
-        window.showToast('🔴 已進入 Laya 直播頁面！可在右側調整直播參數或點擊「切回短視頻」');
+        if (!opts || !opts.silentToast) {
+            window.showToast('🔴 已進入直播間！禮物、點讚與滾動評論已自動開啟，右側已定位至【直播間專屬設置】');
+        }
     }
     window.enterLayaLiveRoom = enterLayaLiveRoom;
+
+    // ★ 当用户点击中间快捷导航「🔴 直播间设置」或在右侧点击/调整【🔴 直播间专属设置】卡片任意项时，若左侧还未进入直播间，自动打开直播间并启动滚动！
+    const qaLiveItemBtn = document.querySelector('.qa-item[data-target-card="card-dy-live-settings"]');
+    if (qaLiveItemBtn) {
+        qaLiveItemBtn.addEventListener('click', () => {
+            if (!isLiveRoomOpenNow()) {
+                enterLayaLiveRoom();
+            } else {
+                scrollToLiveSettingsCardImmediately();
+            }
+        });
+    }
+    const liveSettingsCardEl = document.getElementById('card-dy-live-settings');
+    if (liveSettingsCardEl) {
+        liveSettingsCardEl.addEventListener('mousedown', (e) => {
+            if (window.__isRestoringStorage) return;
+            if (e.target && e.target.closest && e.target.closest('#btn-live-back-to-video')) return;
+            if (!isLiveRoomOpenNow() && renderTarget && renderTarget.classList.contains('mode-mobile-port')) {
+                enterLayaLiveRoom();
+            }
+        });
+    }
+
+    // ★ 700ms 自愈巡检守护：仅当用户开启了对应自动开关且档位 > 0 时才守护运行，若设为 0 档或关闭了自动开关则严格保持静止（导出录制期间暂停干预）
+    setInterval(() => {
+        if (!isLiveRoomOpenNow() || window.__isExportRecording) return;
+        const dmSpd = getLiveDmSpeedVal();
+        if (dmSpd > 0 && (!swLiveAutoRollDm || swLiveAutoRollDm.checked) && !liveChatRollTimer) {
+            restartLiveChatRollTimer();
+        }
+        if (dmSpd > 0 && (!swLiveAutoRollDm || swLiveAutoRollDm.checked) && !liveJoinTickerTimer) {
+            restartLiveChatRollTimer();
+        }
+        const giftSpd = getLiveGiftSpeedVal();
+        if (giftSpd > 0 && (!swLiveAutoCycleGift || swLiveAutoCycleGift.checked) && (!liveGiftComboTimer && !giftEmptyGapPhaseTimer && !giftFadeOutPhaseTimer)) {
+            restartLiveGiftAutoCycleTimer();
+        }
+        const heartDen = getLiveHeartDensityVal();
+        if (heartDen > 0 && (!liveFloatingHearts || liveFloatingHearts.dataset.liveHidden !== 'true') && !liveHeartTimer) {
+            restartLiveHeartTimer();
+        }
+    }, 700);
 
     // 切回短视频（推薦）默认状态
     function exitLayaLiveRoom(showMsg = true) {
         window.__layaLiveTabArmed = false;
         if (liveArmedTipEl) liveArmedTipEl.style.display = 'none';
         if (!renderTarget) return;
-        const wasOpen = renderTarget.classList.contains('dy-live-open');
-        renderTarget.classList.remove('dy-live-open');
+        const wasOpen = renderTarget.classList.contains('dy-live-open') || renderTarget.classList.contains('dy-live-preview');
+        renderTarget.classList.remove('dy-live-open', 'dy-live-preview');
+        const panelDyEl = document.getElementById('panel-dy-settings');
+        if (panelDyEl) panelDyEl.classList.remove('live-priority-order');
         if (liveOverlayEl) liveOverlayEl.style.display = 'none';
         stopLiveRoomAnimations();
 
@@ -9233,6 +15345,9 @@ window.switchRightTab = function (mode) {
 
         if (window.PlayerEngine && typeof window.PlayerEngine.updateTransform === 'function') {
             setTimeout(() => window.PlayerEngine.updateTransform(), 25);
+        }
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
         }
         if (wasOpen && showMsg) {
             window.showToast('🎬 已切回短視頻（推薦）頁面');
@@ -9266,10 +15381,10 @@ window.switchRightTab = function (mode) {
     }
 
     // 切换顶部 4 大模式时，若离开 9:16 竖屏则自动退出直播间待命状态
-    document.querySelectorAll('.viewport-tabs .tab-btn').forEach(btn => {
+    document.querySelectorAll('.viewport-tabs .tab-btn[data-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
             const mode = btn.getAttribute('data-mode');
-            if (mode !== 'mode-mobile-port') {
+            if (mode && mode !== 'mode-mobile-port') {
                 exitLayaLiveRoom(false);
             }
         });
@@ -9288,58 +15403,2342 @@ window.switchRightTab = function (mode) {
         });
     }
 
-    const liveHostNamePresets = ['小鹿同學', '蜜桃甜心', '星河少女', '微醺小貓', '晚風溫柔', 'Laya女神', '甜妹小泡芙', '蘇蘇學姐'];
-    function randomizeLiveHostName() {
-        const pick = liveHostNamePresets[Math.floor(Math.random() * liveHostNamePresets.length)];
-        if (inLiveHostName) inLiveHostName.value = pick;
-        if (liveDispHostName) liveDispHostName.textContent = pick;
-        window.showToast(`🎲 主播名已切換為：${pick}`);
+    const liveHostNamePresets = ['溫哥華小鹿', '洛杉磯老陳', '多倫多Sandy', '墨爾本阿豪', '悉尼小陳', '舊金山阿凱', '倫敦Chloé', '紐約Kevin', '小鹿同學', '蜜桃甜心', '星河少女', '微醺小貓'];
+    function randomizeLiveHostName(showMsg = true) {
+        const pick = (typeof window.claimUniqueNickname === 'function')
+            ? window.claimUniqueNickname()
+            : liveHostNamePresets[Math.floor(Math.random() * liveHostNamePresets.length)];
+        applyLiveHostNameDisplay(pick);
+        if (showMsg) window.showToast(`🎲 主播名已切換為：${pick}`);
     }
     if (inLiveHostName && liveDispHostName) {
         inLiveHostName.addEventListener('input', () => {
-            liveDispHostName.textContent = inLiveHostName.value.trim() || '小鹿同學';
+            applyLiveHostNameDisplay(inLiveHostName.value.trim() || '溫哥華小鹿');
         });
     }
-    if (btnLiveRandName) btnLiveRandName.addEventListener('click', randomizeLiveHostName);
-    if (btnLiveRandNameBtn) btnLiveRandNameBtn.addEventListener('click', randomizeLiveHostName);
+    if (btnLiveRandName) btnLiveRandName.addEventListener('click', (e) => { e.preventDefault(); randomizeLiveHostName(true); });
+    if (btnLiveRandNameBtn) btnLiveRandNameBtn.addEventListener('click', () => randomizeLiveHostName(true));
 
-    function randomizeLiveHostId() {
-        const randId = String(Math.floor(1000 + Math.random() * 90000));
-        if (inLiveHostId) inLiveHostId.value = randId;
-        if (liveDispHostId) liveDispHostId.textContent = randId;
-        window.showToast(`🎲 主播ID已切換為：${randId}`);
+    // 本场点赞：1000 ~ 200万 随机（如 5.6萬、25.3萬、138.5萬、6890）
+    function randomizeLiveHostId(showMsg = true) {
+        const { dispTxt } = generateRandom1kTo2M();
+        applyLiveHostLikesDisplay(dispTxt);
+        if (showMsg) window.showToast(`🎲 本場點讚已隨機為：${dispTxt}`);
     }
     if (inLiveHostId && liveDispHostId) {
         inLiveHostId.addEventListener('input', () => {
-            liveDispHostId.textContent = inLiveHostId.value.trim() || '8888';
+            applyLiveHostLikesDisplay(inLiveHostId.value.trim() || '25.6萬');
         });
     }
-    if (btnLiveRandId) btnLiveRandId.addEventListener('click', randomizeLiveHostId);
-    if (btnLiveRandIdBtn) btnLiveRandIdBtn.addEventListener('click', randomizeLiveHostId);
+    if (btnLiveRandId) btnLiveRandId.addEventListener('click', (e) => { e.preventDefault(); randomizeLiveHostId(true); });
+    if (btnLiveRandIdBtn) btnLiveRandIdBtn.addEventListener('click', () => randomizeLiveHostId(true));
 
-    if (inLiveViewers) {
-        const syncLiveViewers = () => {
-            const val = parseFloat(inLiveViewers.value) || 2.9;
-            const formatted = val.toFixed(1);
-            const isSimp = window.__currentLangMode === 'simp';
-            const unitTxt = isSimp ? `${formatted}万` : `${formatted}萬`;
-            if (txtLiveViewers) txtLiveViewers.textContent = unitTxt;
-            if (liveDispViewers) liveDispViewers.textContent = isSimp ? `${formatted}万 人在线` : `${formatted}萬 人在線`;
-        };
-        inLiveViewers.addEventListener('input', syncLiveViewers);
+    // 绑定画面左上角「主播名」与「本場點讚」：单击随机(1000~200万)，双击原地编辑文字
+    bindLiveClickRandAndDblEdit(
+        liveHostNameRow,
+        liveDispHostName,
+        () => (liveDispHostName ? liveDispHostName.textContent.trim() : '溫哥華小鹿'),
+        (v) => {
+            markFieldUserModified('in-live-host-name');
+            applyLiveHostNameDisplay(v);
+            window.showToast(`✅ 主播名已修改為：${v}`);
+        },
+        () => randomizeLiveHostName(true),
+        68
+    );
+    bindLiveClickRandAndDblEdit(
+        liveHostIdRow,
+        liveDispHostId,
+        () => (liveDispHostId ? liveDispHostId.textContent.trim() : '25.6萬'),
+        (v) => {
+            markFieldUserModified('in-live-host-id');
+            applyLiveHostLikesDisplay(v);
+            window.showToast(`✅ 本場點讚已修改為：${v}`);
+        },
+        () => randomizeLiveHostId(true),
+        52
+    );
+
+    /* ==========================================================================
+       ★ 需求二：直播间顶部「限时福利+Logo」标签区全维度定制（文字编辑/位置拖动/字号/外框宽高/轮播与8种炫彩动画可开关）
+       ========================================================================== */
+    const liveBrandTopicGroupPresets = [
+        ['限時福利', 'SuSu 精選', '獨家未刪減', '今晚9點開播', '新人必看'],
+        ['限時福利', '高能名場面', '全場最高能', '點關注不迷路', '寵粉福袋中'],
+        ['限時福利', 'SuSu 獨播', '深夜陪伴局', '高清無水印', '前排領福利'],
+        ['限時福利', '官方精選', '主播才藝秀', '互動抽大獎', '每晚準時見']
+    ];
+    const liveSquareTagPresets = ['直播廣場', '熱門直播', '同城直播', '更多直播', '精選頻道', '發現更多'];
+    const btnLiveAddBrandTopic = document.getElementById('btn-live-add-brand-topic');
+    const btnLiveRandSquareTag = document.getElementById('btn-live-rand-square-tag');
+    const btnLiveRandSquareTagBtn = document.getElementById('btn-live-rand-square-tag-btn');
+    const liveBrandTopicsChipsBox = document.getElementById('live-brand-topics-chips');
+
+    // 顶部标签定制控件
+    const swLiveBrandCarousel = document.getElementById('sw-live-brand-carousel');
+    const inLiveBrandFontSize = document.getElementById('in-live-brand-font-size');
+    const txtLiveBrandFontSize = document.getElementById('txt-live-brand-font-size');
+    const inLiveBrandBoxW = document.getElementById('in-live-brand-box-w');
+    const txtLiveBrandBoxW = document.getElementById('txt-live-brand-box-w');
+    const inLiveBrandBoxH = document.getElementById('in-live-brand-box-h');
+    const txtLiveBrandBoxH = document.getElementById('txt-live-brand-box-h');
+    const inLiveBrandPosX = document.getElementById('in-live-brand-pos-x');
+    const inLiveBrandPosY = document.getElementById('in-live-brand-pos-y');
+    const txtLiveBrandPos = document.getElementById('txt-live-brand-pos');
+    const swLiveBrandAnim = document.getElementById('sw-live-brand-anim');
+    const selLiveBrandAnim = document.getElementById('sel-live-brand-anim');
+    const liveBrandAnimBtnsBox = document.getElementById('live-brand-anim-btns');
+    const btnLiveBrandReset = document.getElementById('btn-live-brand-reset');
+
+    const BRAND_ANIM_ALL_CLASSES = [
+        'anim-none', 'anim-shimmer', 'anim-rainbow', 'anim-breathe',
+        'anim-typewriter', 'anim-wave', 'anim-bounce', 'anim-spin', 'anim-fade'
+    ];
+
+    let liveBrandTopicsList = ['限時福利', 'SuSu 精選', '獨家未刪減', '今晚9點開播', '新人必看'];
+    let liveBrandTopicCursor = 0;
+    let liveBrandTickerTimer = null;
+
+    function getEffectiveLiveBrandAnimType() {
+        if (swLiveBrandAnim && !swLiveBrandAnim.checked) return 'none';
+        const val = selLiveBrandAnim ? selLiveBrandAnim.value : 'shimmer';
+        return val || 'none';
+    }
+    window.__getEffectiveLiveBrandAnimType = getEffectiveLiveBrandAnimType;
+
+    function applyLiveBrandPillCustomStyle(shouldSave = false) {
+        const fontPx = Math.min(16, Math.max(7, parseFloat(inLiveBrandFontSize ? inLiveBrandFontSize.value : '9') || 9));
+        const boxW = Math.min(200, Math.max(54, parseInt(inLiveBrandBoxW ? inLiveBrandBoxW.value : '92', 10) || 92));
+        const boxH = Math.min(36, Math.max(15, parseInt(inLiveBrandBoxH ? inLiveBrandBoxH.value : '20', 10) || 20));
+        const posX = Math.min(160, Math.max(-80, parseInt(inLiveBrandPosX ? inLiveBrandPosX.value : '0', 10) || 0));
+        const posY = Math.min(180, Math.max(-36, parseInt(inLiveBrandPosY ? inLiveBrandPosY.value : '0', 10) || 0));
+        const logoPx = Math.max(11, Math.min(boxH - 4, Math.round(fontPx * 1.45)));
+        const animType = getEffectiveLiveBrandAnimType();
+
+        if (liveLayaBrandPill) {
+            liveLayaBrandPill.style.setProperty('--brand-pill-font-size', `${fontPx}px`);
+            liveLayaBrandPill.style.setProperty('--brand-pill-w', `${boxW}px`);
+            liveLayaBrandPill.style.setProperty('--brand-pill-h', `${boxH}px`);
+            liveLayaBrandPill.style.setProperty('--brand-pill-x', `${posX}px`);
+            liveLayaBrandPill.style.setProperty('--brand-pill-y', `${posY}px`);
+            liveLayaBrandPill.style.setProperty('--brand-logo-size', `${logoPx}px`);
+        }
+
+        if (liveLayaBrandTxt) {
+            BRAND_ANIM_ALL_CLASSES.forEach(cls => liveLayaBrandTxt.classList.remove(cls));
+            liveLayaBrandTxt.classList.add(`anim-${animType}`);
+        }
+
+        if (liveBrandAnimBtnsBox) {
+            liveBrandAnimBtnsBox.querySelectorAll('.live-brand-anim-pill-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.getAttribute('data-brand-anim') === animType);
+            });
+        }
+
+        if (txtLiveBrandFontSize) txtLiveBrandFontSize.textContent = `${fontPx}px`;
+        if (txtLiveBrandBoxW) txtLiveBrandBoxW.textContent = `${boxW}px`;
+        if (txtLiveBrandBoxH) txtLiveBrandBoxH.textContent = `${boxH}px`;
+        if (txtLiveBrandPos) txtLiveBrandPos.textContent = `X:${posX} · Y:${posY}`;
+
+        if (shouldSave && !window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
     }
 
-    if (inLiveDanmakuList) {
-        inLiveDanmakuList.addEventListener('input', () => {
-            renderLiveChatBubbles(false);
-            if (renderTarget && renderTarget.classList.contains('dy-live-open')) {
-                initLiveFlyDanmakuParticles();
+    function parseBrandTopicsInputString(rawStr) {
+        const parts = String(rawStr || '')
+            .split(/\s*[|｜,，、/\n]+\s*/)
+            .map(s => s.trim())
+            .filter(Boolean);
+        return parts.length > 0 ? parts : ['限時福利', 'SuSu 精選', '獨家未刪減', '今晚9點開播', '新人必看'];
+    }
+
+    function renderLiveBrandTopicChipsUI() {
+        if (!liveBrandTopicsChipsBox) return;
+        liveBrandTopicsChipsBox.innerHTML = '';
+        liveBrandTopicsList.forEach((topic, idx) => {
+            const chip = document.createElement('span');
+            chip.className = 'live-brand-topic-chip' + (idx === (liveBrandTopicCursor % liveBrandTopicsList.length) ? ' active' : '');
+            const txtSpan = document.createElement('span');
+            txtSpan.textContent = topic;
+            txtSpan.title = '點擊立即切換展示該話題 · 雙擊修改';
+            txtSpan.addEventListener('click', (e) => {
+                e.stopPropagation();
+                liveBrandTopicCursor = idx;
+                updateStageBrandTickerActiveText(false);
+                renderLiveBrandTopicChipsUI();
+            });
+            txtSpan.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+                const edited = window.prompt('修改滾動話題標籤文字：', topic);
+                if (edited && edited.trim()) {
+                    liveBrandTopicsList[idx] = edited.trim();
+                    markFieldUserModified('in-live-brand-tag');
+                    syncBrandTopicsToInputAndStage(true);
+                }
+            });
+            chip.appendChild(txtSpan);
+            if (liveBrandTopicsList.length > 1) {
+                const delBtn = document.createElement('span');
+                delBtn.className = 'chip-del';
+                delBtn.textContent = '×';
+                delBtn.title = '刪除該條話題';
+                delBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    liveBrandTopicsList.splice(idx, 1);
+                    if (liveBrandTopicCursor >= liveBrandTopicsList.length) liveBrandTopicCursor = 0;
+                    markFieldUserModified('in-live-brand-tag');
+                    syncBrandTopicsToInputAndStage(true);
+                });
+                chip.appendChild(delBtn);
+            }
+            liveBrandTopicsChipsBox.appendChild(chip);
+        });
+    }
+
+    function updateStageBrandTickerActiveText(animateSlide = true) {
+        if (!liveLayaBrandTxt) return;
+        if (!Array.isArray(liveBrandTopicsList) || liveBrandTopicsList.length === 0) {
+            liveBrandTopicsList = ['SuSu 精選'];
+        }
+        const activeTxt = liveBrandTopicsList[liveBrandTopicCursor % liveBrandTopicsList.length] || 'SuSu 精選';
+        const stageTradTxt = typeof window.toStageTrad === 'function' ? window.toStageTrad(activeTxt) : activeTxt;
+
+        liveLayaBrandTxt.textContent = stageTradTxt;
+        liveLayaBrandTxt.setAttribute('data-text', stageTradTxt);
+        liveLayaBrandTxt.classList.remove('is-slide-next', 'is-scrolling-marquee', 'is-switching-out', 'is-switching-in');
+
+        const activeAnim = getEffectiveLiveBrandAnimType();
+        const charCount = Array.from(stageTradTxt).length;
+        if (activeAnim === 'none') {
+            if (charCount >= 7) {
+                const shiftPx = -Math.max(18, (charCount - 6) * 9);
+                liveLayaBrandTxt.style.setProperty('--marquee-shift', `${shiftPx}px`);
+                void liveLayaBrandTxt.offsetWidth;
+                liveLayaBrandTxt.classList.add('is-scrolling-marquee');
+            } else if (animateSlide) {
+                void liveLayaBrandTxt.offsetWidth;
+                liveLayaBrandTxt.classList.add('is-slide-next');
+            }
+        }
+        applyLiveBrandPillCustomStyle(false);
+    }
+
+    function syncBrandTopicsToInputAndStage(shouldSave = false) {
+        const joined = liveBrandTopicsList.join(' | ');
+        if (inLiveBrandTag && document.activeElement !== inLiveBrandTag) {
+            inLiveBrandTag.value = joined;
+        }
+        updateStageBrandTickerActiveText(false);
+        renderLiveBrandTopicChipsUI();
+        if (shouldSave && !window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+    }
+
+    function applyLiveBrandTagDisplay(val, shouldSave = false) {
+        liveBrandTopicsList = parseBrandTopicsInputString(val);
+        if (liveBrandTopicCursor >= liveBrandTopicsList.length) {
+            liveBrandTopicCursor = 0;
+        }
+        syncBrandTopicsToInputAndStage(shouldSave);
+    }
+
+    function stepNextLiveBrandTopic(animate = true) {
+        if (!Array.isArray(liveBrandTopicsList) || liveBrandTopicsList.length <= 1) return;
+        liveBrandTopicCursor = (liveBrandTopicCursor + 1) % liveBrandTopicsList.length;
+        updateStageBrandTickerActiveText(animate);
+        renderLiveBrandTopicChipsUI();
+    }
+
+    function restartLiveBrandTickerTimer() {
+        if (liveBrandTickerTimer) clearInterval(liveBrandTickerTimer);
+        if (swLiveBrandCarousel && !swLiveBrandCarousel.checked) {
+            liveBrandTickerTimer = null;
+            return;
+        }
+        liveBrandTickerTimer = setInterval(() => {
+            if (window.__isExportRecording) return;
+            if (swLiveBrandCarousel && !swLiveBrandCarousel.checked) return;
+            if (liveLayaBrandPill && liveLayaBrandPill.querySelector('.live-inline-edit-input')) return;
+            stepNextLiveBrandTopic(true);
+        }, 2800);
+    }
+    restartLiveBrandTickerTimer();
+
+    // 供 30fps/60fps Canvas 录屏与截图实时获取当前时刻正在轮播的动态话题文字
+    window.__getActiveLiveBrandTopicAtTime = function (elapsedSec = 0) {
+        if (!Array.isArray(liveBrandTopicsList) || liveBrandTopicsList.length === 0) return '限時福利';
+        const carouselOn = !swLiveBrandCarousel || swLiveBrandCarousel.checked;
+        const step = carouselOn ? Math.floor((Number(elapsedSec) || 0) / 2.8) : 0;
+        const idx = (liveBrandTopicCursor + step) % liveBrandTopicsList.length;
+        const raw = liveBrandTopicsList[idx] || '限時福利';
+        return typeof window.toStageTrad === 'function' ? window.toStageTrad(raw) : raw;
+    };
+
+    function applyLiveSquareTagDisplay(val) {
+        const cleanVal = String(val || '').trim() || '直播廣場';
+        if (liveSubTxtSquare) liveSubTxtSquare.textContent = cleanVal;
+        if (inLiveSquareTag && document.activeElement !== inLiveSquareTag) {
+            inLiveSquareTag.value = cleanVal;
+        }
+    }
+
+    let brandGroupPresetIdx = 0;
+    function randomizeLiveBrandTag(showMsg = true) {
+        brandGroupPresetIdx = (brandGroupPresetIdx + 1 + Math.floor(Math.random() * (liveBrandTopicGroupPresets.length - 1))) % liveBrandTopicGroupPresets.length;
+        const pickedGroup = liveBrandTopicGroupPresets[brandGroupPresetIdx].slice();
+        liveBrandTopicCursor = 0;
+        if (showMsg) markFieldUserModified('in-live-brand-tag');
+        applyLiveBrandTagDisplay(pickedGroup.join(' | '), showMsg);
+        if (showMsg) window.showToast(`🎲 頂部滾動話題已切換為：${pickedGroup.join(' · ')}`);
+    }
+    function randomizeLiveSquareTag(showMsg = true) {
+        const cur = liveSubTxtSquare ? liveSubTxtSquare.textContent.trim() : '';
+        const candidates = liveSquareTagPresets.filter(t => t !== cur);
+        const pick = candidates[Math.floor(Math.random() * candidates.length)] || '直播廣場';
+        applyLiveSquareTagDisplay(pick);
+        if (showMsg) window.showToast(`🎲 右側標籤已隨機為：${pick}`);
+    }
+
+    if (inLiveBrandTag) {
+        inLiveBrandTag.addEventListener('input', () => {
+            markFieldUserModified('in-live-brand-tag');
+            applyLiveBrandTagDisplay(inLiveBrandTag.value.trim() || 'SuSu 精選', true);
+        });
+    }
+    if (btnLiveAddBrandTopic) {
+        btnLiveAddBrandTopic.addEventListener('click', () => {
+            const newTopic = window.prompt('新增一條頂部滾動話題（如：獨家未刪減 / 今晚9點開播 / 限時福利）：', '限時福利');
+            if (newTopic && newTopic.trim()) {
+                liveBrandTopicsList.push(newTopic.trim());
+                liveBrandTopicCursor = liveBrandTopicsList.length - 1;
+                markFieldUserModified('in-live-brand-tag');
+                syncBrandTopicsToInputAndStage(true);
+                window.showToast(`✅ 已新增滾動話題：${newTopic.trim()}`);
+            }
+        });
+    }
+    if (btnLiveRandBrandTag) btnLiveRandBrandTag.addEventListener('click', (e) => { e.preventDefault(); randomizeLiveBrandTag(true); });
+    if (btnLiveRandBrandTagBtn) btnLiveRandBrandTagBtn.addEventListener('click', () => randomizeLiveBrandTag(true));
+
+    if (inLiveSquareTag) {
+        inLiveSquareTag.addEventListener('input', () => {
+            applyLiveSquareTagDisplay(inLiveSquareTag.value.trim() || '直播廣場');
+        });
+    }
+    if (btnLiveRandSquareTag) {
+        btnLiveRandSquareTag.addEventListener('click', (e) => {
+            e.preventDefault();
+            randomizeLiveSquareTag(true);
+        });
+    }
+    if (btnLiveRandSquareTagBtn) {
+        btnLiveRandSquareTagBtn.addEventListener('click', () => {
+            randomizeLiveSquareTag(true);
+        });
+    }
+
+    // 单击画面 #live-laya-brand-pill 切换下一条滚动话题，双击原地编辑当前话题或完整列表，按住拖动可自由移位
+    bindLiveClickRandAndDblEdit(
+        liveLayaBrandPill,
+        liveLayaBrandTxt,
+        () => (liveBrandTopicsList[liveBrandTopicCursor % liveBrandTopicsList.length] || '限時福利'),
+        (v) => {
+            const cleanV = String(v || '').trim();
+            if (!cleanV) return;
+            markFieldUserModified('in-live-brand-tag');
+            if (cleanV.includes('|') || cleanV.includes('｜') || cleanV.includes(',')) {
+                applyLiveBrandTagDisplay(cleanV, true);
+            } else {
+                liveBrandTopicsList[liveBrandTopicCursor % liveBrandTopicsList.length] = cleanV;
+                syncBrandTopicsToInputAndStage(true);
+            }
+            window.showToast(`✅ 頂部標籤已修改為：${cleanV}`);
+        },
+        () => {
+            if (Date.now() < (window.__suppressBrandPillClickUntil || 0)) return;
+            stepNextLiveBrandTopic(true);
+        },
+        74
+    );
+
+    // 绑定顶部标签大小、外框宽高、位置拖动与动画切换事件
+    [inLiveBrandFontSize, inLiveBrandBoxW, inLiveBrandBoxH, inLiveBrandPosX, inLiveBrandPosY].forEach(el => {
+        if (!el) return;
+        el.addEventListener('input', () => applyLiveBrandPillCustomStyle(true));
+    });
+    if (swLiveBrandCarousel) {
+        swLiveBrandCarousel.addEventListener('change', () => {
+            restartLiveBrandTickerTimer();
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        });
+    }
+    if (swLiveBrandAnim) {
+        swLiveBrandAnim.addEventListener('change', () => {
+            if (swLiveBrandAnim.checked && selLiveBrandAnim && selLiveBrandAnim.value === 'none') {
+                selLiveBrandAnim.value = 'shimmer';
+            }
+            applyLiveBrandPillCustomStyle(true);
+        });
+    }
+    if (selLiveBrandAnim) {
+        selLiveBrandAnim.addEventListener('change', () => {
+            if (swLiveBrandAnim) {
+                swLiveBrandAnim.checked = (selLiveBrandAnim.value !== 'none');
+            }
+            applyLiveBrandPillCustomStyle(true);
+        });
+    }
+    if (liveBrandAnimBtnsBox) {
+        liveBrandAnimBtnsBox.querySelectorAll('.live-brand-anim-pill-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const animVal = btn.getAttribute('data-brand-anim') || 'none';
+                if (selLiveBrandAnim) selLiveBrandAnim.value = animVal;
+                if (swLiveBrandAnim) swLiveBrandAnim.checked = (animVal !== 'none');
+                applyLiveBrandPillCustomStyle(true);
+            });
+        });
+    }
+    if (btnLiveBrandReset) {
+        btnLiveBrandReset.addEventListener('click', () => {
+            if (inLiveBrandFontSize) inLiveBrandFontSize.value = '9';
+            if (inLiveBrandBoxW) inLiveBrandBoxW.value = '92';
+            if (inLiveBrandBoxH) inLiveBrandBoxH.value = '20';
+            if (inLiveBrandPosX) inLiveBrandPosX.value = '0';
+            if (inLiveBrandPosY) inLiveBrandPosY.value = '0';
+            if (swLiveBrandCarousel) swLiveBrandCarousel.checked = true;
+            if (swLiveBrandAnim) swLiveBrandAnim.checked = true;
+            if (selLiveBrandAnim) selLiveBrandAnim.value = 'shimmer';
+            restartLiveBrandTickerTimer();
+            applyLiveBrandPillCustomStyle(true);
+            window.showToast('↺ 已還原頂部「限時福利+Logo」標籤默認尺寸與位置');
+        });
+    }
+
+    // 支持直接在手机直播间画面按住拖动 #live-laya-brand-pill 自由调整位置（4px 阈值与单击/双击无冲突）
+    if (liveLayaBrandPill) {
+        liveLayaBrandPill.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            if (e.target && e.target.closest('.live-inline-edit-input')) return;
+            const startClientX = e.clientX;
+            const startClientY = e.clientY;
+            const startPosX = parseInt(inLiveBrandPosX ? inLiveBrandPosX.value : '0', 10) || 0;
+            const startPosY = parseInt(inLiveBrandPosY ? inLiveBrandPosY.value : '0', 10) || 0;
+            const rect = renderTarget ? renderTarget.getBoundingClientRect() : null;
+            const stageScale = (rect && renderTarget && renderTarget.offsetWidth > 0)
+                ? (rect.width / renderTarget.offsetWidth)
+                : 1;
+            let hasDragged = false;
+
+            const onMove = (mv) => {
+                const rawDx = mv.clientX - startClientX;
+                const rawDy = mv.clientY - startClientY;
+                if (!hasDragged && Math.hypot(rawDx, rawDy) < 4) return;
+                hasDragged = true;
+                window.__suppressBrandPillClickUntil = Date.now() + 280;
+                liveLayaBrandPill.classList.add('is-dragging');
+                const nextX = Math.min(160, Math.max(-80, Math.round(startPosX + rawDx / stageScale)));
+                const nextY = Math.min(180, Math.max(-36, Math.round(startPosY + rawDy / stageScale)));
+                if (inLiveBrandPosX) inLiveBrandPosX.value = String(nextX);
+                if (inLiveBrandPosY) inLiveBrandPosY.value = String(nextY);
+                applyLiveBrandPillCustomStyle(false);
+            };
+            const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                if (hasDragged) {
+                    liveLayaBrandPill.classList.remove('is-dragging');
+                    window.__suppressBrandPillClickUntil = Date.now() + 220;
+                    triggerSaveStorage();
+                }
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+        });
+    }
+    applyLiveBrandPillCustomStyle(false);
+    bindLiveClickRandAndDblEdit(
+        liveSubSquarePill,
+        liveSubTxtSquare,
+        () => (liveSubTxtSquare ? liveSubTxtSquare.textContent.trim() : '直播廣場'),
+        (v) => {
+            applyLiveSquareTagDisplay(v);
+            window.showToast(`✅ 右側標籤已修改為：${v}`);
+        },
+        () => randomizeLiveSquareTag(true),
+        58
+    );
+
+    // ★ 公屏上方「Laya 官方精選直播間，點關注不迷路...」欢迎语 & 顶部绿色系统提示语：支持右侧自定义修改、随机切换、勾选隐藏、以及手机画面单击随机/双击原地编辑
+    const liveWelcomePresets = [
+        'SuSu 官方精選直播間，點關注不迷路，歡迎來到我的直播間！',
+        '歡迎新進直播間的寶寶們，點點右上角關注，精彩馬上開始！',
+        '高顏值才藝現場直播中，喜歡主播的點個關注亮個粉絲燈牌～',
+        '晚上好呀家人們！新來的朋友點關注不迷路，公屏扣1有驚喜！',
+        'SuSu 認證熱門直播間，感謝各位大哥大姐的支持與陪伴！',
+        '正在直播精彩內容，點擊左上方關注主播，每天準時開播不走散！',
+        '歡迎來到本場直播間，喜歡的家人們多點點讚，右下角愛心走一走！'
+    ];
+    const liveNoticePresets = [
+        '歡迎來到直播間！嚴禁未成年人直播或打賞消費。理性消費，謹防網絡詐騙。',
+        '平台倡導綠色健康直播，請文明發言、友善互動，共同維護良好直播氛圍。',
+        '溫馨提示：請勿輕信私下交易或外部鏈接，理性觀看與打賞，注意財產安全。',
+        '官方巡查提醒：直播間嚴禁低俗辱罵及違規廣告，祝大家觀看愉快！'
+    ];
+
+    function applyLiveWelcomeDisplay(val) {
+        const cleanVal = String(val || '').trim() || 'SuSu 官方精選直播間，點關注不迷路，歡迎來到我的直播間！';
+        if (liveRoomWelcomeTxt) liveRoomWelcomeTxt.textContent = cleanVal;
+        if (inLiveWelcomeTxt && document.activeElement !== inLiveWelcomeTxt) {
+            inLiveWelcomeTxt.value = cleanVal;
+        }
+        if (liveRoomWelcomeEl && swLiveShowWelcome) {
+            liveRoomWelcomeEl.style.display = swLiveShowWelcome.checked ? '' : 'none';
+        }
+    }
+
+    function applyLiveNoticeDisplay(val) {
+        const cleanVal = String(val || '').trim() || '歡迎來到直播間！嚴禁未成年人直播或打賞消費。理性消費，謹防網絡詐騙。';
+        if (liveSysNoticeTxt) {
+            liveSysNoticeTxt.textContent = cleanVal;
+        } else if (liveSysNoticeEl) {
+            liveSysNoticeEl.textContent = cleanVal;
+        }
+        if (inLiveNoticeTxt && document.activeElement !== inLiveNoticeTxt) {
+            inLiveNoticeTxt.value = cleanVal;
+        }
+        if (liveSysNoticeEl && swLiveShowNotice) {
+            liveSysNoticeEl.style.display = swLiveShowNotice.checked ? '' : 'none';
+        }
+    }
+
+    function randomizeLiveWelcome() {
+        const cur = liveRoomWelcomeTxt ? liveRoomWelcomeTxt.textContent.trim() : '';
+        const candidates = liveWelcomePresets.filter(t => t !== cur);
+        const pick = candidates[Math.floor(Math.random() * candidates.length)] || liveWelcomePresets[0];
+        applyLiveWelcomeDisplay(pick);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        window.showToast('🎲 已隨機切換直播間歡迎語');
+    }
+
+    function randomizeLiveNotice() {
+        const cur = (liveSysNoticeTxt || liveSysNoticeEl) ? (liveSysNoticeTxt || liveSysNoticeEl).textContent.trim() : '';
+        const candidates = liveNoticePresets.filter(t => t !== cur);
+        const pick = candidates[Math.floor(Math.random() * candidates.length)] || liveNoticePresets[0];
+        applyLiveNoticeDisplay(pick);
+        if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        window.showToast('🎲 已隨機切換頂部系統提示語');
+    }
+
+    if (inLiveWelcomeTxt) {
+        inLiveWelcomeTxt.addEventListener('input', () => {
+            applyLiveWelcomeDisplay(inLiveWelcomeTxt.value);
+        });
+    }
+    if (btnLiveRandWelcome) btnLiveRandWelcome.addEventListener('click', (e) => { e.preventDefault(); randomizeLiveWelcome(); });
+    if (btnLiveRandWelcomeBtn) btnLiveRandWelcomeBtn.addEventListener('click', randomizeLiveWelcome);
+    if (swLiveShowWelcome) {
+        swLiveShowWelcome.addEventListener('change', () => {
+            if (liveRoomWelcomeEl) liveRoomWelcomeEl.style.display = swLiveShowWelcome.checked ? '' : 'none';
+        });
+    }
+
+    if (inLiveNoticeTxt) {
+        inLiveNoticeTxt.addEventListener('input', () => {
+            applyLiveNoticeDisplay(inLiveNoticeTxt.value);
+        });
+    }
+    if (btnLiveRandNotice) btnLiveRandNotice.addEventListener('click', (e) => { e.preventDefault(); randomizeLiveNotice(); });
+    if (btnLiveRandNoticeBtn) btnLiveRandNoticeBtn.addEventListener('click', randomizeLiveNotice);
+    if (swLiveShowNotice) {
+        swLiveShowNotice.addEventListener('change', () => {
+            if (liveSysNoticeEl) liveSysNoticeEl.style.display = swLiveShowNotice.checked ? '' : 'none';
+        });
+    }
+
+    // 绑定手机画面上「Laya 官方精選直播間...」欢迎语与顶部绿色提示语：单击随机换一句，双击原地直接输入修改！
+    bindLiveClickRandAndDblEdit(
+        liveRoomWelcomeEl,
+        liveRoomWelcomeTxt,
+        () => (liveRoomWelcomeTxt ? liveRoomWelcomeTxt.textContent.trim() : liveWelcomePresets[0]),
+        (v) => {
+            applyLiveWelcomeDisplay(v);
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            window.showToast(`✅ 直播間歡迎語已修改為：${v}`);
+        },
+        randomizeLiveWelcome,
+        210
+    );
+    bindLiveClickRandAndDblEdit(
+        liveSysNoticeEl,
+        liveSysNoticeTxt || liveSysNoticeEl,
+        () => ((liveSysNoticeTxt || liveSysNoticeEl) ? (liveSysNoticeTxt || liveSysNoticeEl).textContent.trim() : liveNoticePresets[0]),
+        (v) => {
+            applyLiveNoticeDisplay(v);
+            if (!window.__isRestoringStorage && typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            window.showToast(`✅ 頂部提示語已修改為：${v}`);
+        },
+        randomizeLiveNotice,
+        210
+    );
+
+    const btnLiveAiMatchDm = document.getElementById('btn-live-ai-match-dm');
+    const btnDmStudioAiGen = document.getElementById('btn-dm-studio-ai-gen');
+    const swDmStudioAutoAi = document.getElementById('sw-dm-studio-auto-ai');
+    const txtDmStudioAiStatus = document.getElementById('txt-dm-studio-ai-status');
+    const btnWebAiDm = document.getElementById('btn-web-ai-dm');
+    const btnLiveRandDmBatch = document.getElementById('btn-live-rand-dm-batch');
+    const btnLiveSplitDmLines = document.getElementById('btn-live-split-dm-lines');
+    const btnLiveToggleAiCfg = document.getElementById('btn-live-toggle-ai-cfg');
+    const boxLiveAiVisionCfg = document.getElementById('box-live-ai-vision-cfg');
+    const swLiveAutoAiDm = document.getElementById('sw-live-auto-ai-dm');
+    const txtLiveAiStatus = document.getElementById('txt-live-ai-status');
+    const inLiveAiGeminiKey = document.getElementById('in-live-ai-gemini-key');
+    const inLiveAiGasUrl = document.getElementById('in-live-ai-gas-url');
+    const btnLiveSaveAiKey = document.getElementById('btn-live-save-ai-key');
+    const btnLiveShareAiKey = document.getElementById('btn-live-share-ai-key');
+
+    // ★ V62 新增：AI 弹幕生成条数控制（默认 25 条，可手动调整 1~150 条）与私密破限小开关控件
+    const inLiveAiDmCount = document.getElementById('in-live-ai-dm-count');
+    const inDmStudioAiCount = document.getElementById('in-dm-studio-ai-count');
+    const aiCntQuickBtns = document.querySelectorAll('.ai-cnt-qbtn');
+
+    const swLiveAiUnl = document.getElementById('sw-live-ai-unl');
+    const boxLiveAiUnlPwd = document.getElementById('box-live-ai-unl-pwd');
+    const inLiveAiUnlPwd = document.getElementById('in-live-ai-unl-pwd');
+    const btnLiveAiUnlOk = document.getElementById('btn-live-ai-unl-ok');
+
+    const swDmStudioAiUnl = document.getElementById('sw-dm-studio-ai-unl');
+    const boxDmStudioAiUnlPwd = document.getElementById('box-dm-studio-ai-unl-pwd');
+    const inDmStudioAiUnlPwd = document.getElementById('in-dm-studio-ai-unl-pwd');
+    const btnDmStudioAiUnlOk = document.getElementById('btn-dm-studio-ai-unl-ok');
+
+    /* ==========================================================================
+       ★ 管理员私密破限密码（仅在代码此处修改，页面上绝不以任何形式暴露该密码！）
+       输入此密码开启旁边的「不限」小开关后，即可突破 30 秒冷却与每日 40 次等所有生成限制
+       ========================================================================== */
+    const AI_UNLIMITED_SECRET_PASSWORD = '112233';
+    const AI_UNLIMITED_SESSION_KEY = 'LAYA_AI_UNL_UNLOCKED_V1';
+    let isAiUnlimitedUnlocked = (sessionStorage.getItem(AI_UNLIMITED_SESSION_KEY) === '1');
+
+    function getTargetAiDanmakuCount() {
+        const raw = (inLiveAiDmCount && inLiveAiDmCount.value)
+            || (inDmStudioAiCount && inDmStudioAiCount.value)
+            || '25';
+        const parsed = parseInt(raw, 10);
+        if (Number.isNaN(parsed)) return 25;
+        return Math.min(150, Math.max(1, parsed));
+    }
+    window.getTargetAiDanmakuCount = getTargetAiDanmakuCount;
+
+    function getBtnCntAttr(btn) {
+        return parseInt((btn && (btn.dataset.cnt || btn.dataset.aiCnt)) || '0', 10);
+    }
+
+    function syncAiDanmakuCountInputs(val, saveNow = false) {
+        const clamped = Math.min(150, Math.max(1, parseInt(val, 10) || 25));
+        if (inLiveAiDmCount && parseInt(inLiveAiDmCount.value, 10) !== clamped) {
+            inLiveAiDmCount.value = String(clamped);
+        }
+        if (inDmStudioAiCount && parseInt(inDmStudioAiCount.value, 10) !== clamped) {
+            inDmStudioAiCount.value = String(clamped);
+        }
+        aiCntQuickBtns.forEach(btn => {
+            btn.classList.toggle('is-active', getBtnCntAttr(btn) === clamped);
+        });
+        if (saveNow && !window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+        return clamped;
+    }
+
+    if (inLiveAiDmCount) {
+        inLiveAiDmCount.addEventListener('change', () => syncAiDanmakuCountInputs(inLiveAiDmCount.value, true));
+        inLiveAiDmCount.addEventListener('input', () => {
+            const v = parseInt(inLiveAiDmCount.value, 10);
+            if (!Number.isNaN(v)) {
+                if (v > 150) {
+                    syncAiDanmakuCountInputs(150, true);
+                    return;
+                }
+                if (v >= 1 && v <= 150) {
+                    if (inDmStudioAiCount) inDmStudioAiCount.value = String(v);
+                    aiCntQuickBtns.forEach(btn => btn.classList.toggle('is-active', getBtnCntAttr(btn) === v));
+                }
+            }
+        });
+    }
+    if (inDmStudioAiCount) {
+        inDmStudioAiCount.addEventListener('change', () => syncAiDanmakuCountInputs(inDmStudioAiCount.value, true));
+        inDmStudioAiCount.addEventListener('input', () => {
+            const v = parseInt(inDmStudioAiCount.value, 10);
+            if (!Number.isNaN(v)) {
+                if (v > 150) {
+                    syncAiDanmakuCountInputs(150, true);
+                    return;
+                }
+                if (v >= 1 && v <= 150) {
+                    if (inLiveAiDmCount) inLiveAiDmCount.value = String(v);
+                    aiCntQuickBtns.forEach(btn => btn.classList.toggle('is-active', getBtnCntAttr(btn) === v));
+                }
+            }
+        });
+    }
+    aiCntQuickBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const c = syncAiDanmakuCountInputs(getBtnCntAttr(btn) || 25, true);
+            window.showToast(`✨ 已設定每次生成 ${c} 條彈幕`);
+        });
+    });
+
+    // ★ 全站默认共享 AI API Key（已内置团队专属 Gemini 3.8 Flash 秘钥 + 默认 30 秒间隔与每日 40 次限制）
+    const _TEAM_BUILTIN_KEY_PARTS = ['AQ.Ab8RN6JEu2BzQVh7cehw', 'LxkkCOnsQG4E4a8_I3RTKtzd5AIS6w'];
+    const GLOBAL_SHARED_DEFAULT_AI_KEY = window.LAYA_GLOBAL_SHARED_AI_KEY || _TEAM_BUILTIN_KEY_PARTS.join('');
+    const GLOBAL_SHARED_DEFAULT_AI_URL = window.LAYA_GLOBAL_SHARED_AI_URL || '';
+    const TEAM_AI_PASSCODE = '0000';
+    const TEAM_AI_DAILY_LIMIT = 40;       // 普通模式每人每天最多调用 40 次
+    const TEAM_AI_COOLDOWN_SEC = 30;      // 普通模式每次使用 AI 间隔严格不能低于 30 秒
+    let lastAiCallTimestamp = parseInt(localStorage.getItem('LAYA_GLOBAL_LAST_AI_TS') || '0', 10) || 0;
+    let aiCooldownTimer = null;
+    const videoAiResultCache = new Map(); // 同视频/图片自动触发时的防重复消耗缓存
+
+    function getTodayDateKey() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function getDailyAiQuotaState() {
+        const today = getTodayDateKey();
+        if (isAiUnlimitedUnlocked) {
+            return { date: today, used: 0, remain: 999999 };
+        }
+        try {
+            const raw = JSON.parse(localStorage.getItem('LAYA_LIVE_AI_QUOTA_V1') || '{}');
+            if (raw.date === today && typeof raw.used === 'number') {
+                return { date: today, used: raw.used, remain: Math.max(0, TEAM_AI_DAILY_LIMIT - raw.used) };
+            }
+        } catch (e) {}
+        return { date: today, used: 0, remain: TEAM_AI_DAILY_LIMIT };
+    }
+
+    function consumeOneDailyAiQuota() {
+        if (isAiUnlimitedUnlocked) {
+            updateLiveAiQuotaStatusText();
+            return 999999;
+        }
+        const st = getDailyAiQuotaState();
+        const nextUsed = st.used + 1;
+        try {
+            localStorage.setItem('LAYA_LIVE_AI_QUOTA_V1', JSON.stringify({ date: st.date, used: nextUsed }));
+        } catch (e) {}
+        updateLiveAiQuotaStatusText();
+        return Math.max(0, TEAM_AI_DAILY_LIMIT - nextUsed);
+    }
+
+    function updateLiveAiQuotaStatusText(prefixMsg = '⚡ Gemini 3.8 Flash 就緒') {
+        if (isAiUnlimitedUnlocked) {
+            const unlStr = `${prefixMsg} (🔓 無限制模式 · 免冷卻/不限次)`;
+            if (txtLiveAiStatus) txtLiveAiStatus.textContent = unlStr;
+            if (txtDmStudioAiStatus) txtDmStudioAiStatus.textContent = unlStr;
+            return;
+        }
+        const { remain } = getDailyAiQuotaState();
+        const statusStr = `${prefixMsg} (30s冷卻 · 今日剩餘 ${remain}/${TEAM_AI_DAILY_LIMIT})`;
+        if (txtLiveAiStatus) txtLiveAiStatus.textContent = statusStr;
+        if (txtDmStudioAiStatus) txtDmStudioAiStatus.textContent = statusStr;
+    }
+
+    function verifyTeamAiPasscode(isInteractive = true) {
+        if (isAiUnlimitedUnlocked) return true;
+        const savedPass = localStorage.getItem('LAYA_LIVE_TEAM_PASS_OK') || '';
+        const boxPass = (inLiveAiGasUrl && inLiveAiGasUrl.value.trim()) || '';
+        // 默认为空或等于 0000 时直接自动通过验证并写入 0000（防止旧版 localStorage 空值覆盖导致弹窗卡死）
+        if (!boxPass || savedPass === TEAM_AI_PASSCODE || boxPass === TEAM_AI_PASSCODE || /^https?:\/\//i.test(boxPass)) {
+            localStorage.setItem('LAYA_LIVE_TEAM_PASS_OK', TEAM_AI_PASSCODE);
+            if (inLiveAiGasUrl && !boxPass) inLiveAiGasUrl.value = TEAM_AI_PASSCODE;
+            return true;
+        }
+        if (!isInteractive) return false;
+        const userInp = window.prompt('🔐 請輸入 4 位數團隊 AI 口令（默認 0000，驗證一次後自動記住）：', '0000');
+        if (userInp && userInp.trim() === TEAM_AI_PASSCODE) {
+            localStorage.setItem('LAYA_LIVE_TEAM_PASS_OK', TEAM_AI_PASSCODE);
+            if (inLiveAiGasUrl) inLiveAiGasUrl.value = TEAM_AI_PASSCODE;
+            window.showToast('✅ 團隊口令驗證成功！已解鎖 Gemini 3.8 Flash 視覺 AI');
+            return true;
+        }
+        if (userInp !== null) {
+            window.showToast('❌ 團隊口令不正確，已切換為本地智能匹配模式');
+        }
+        return false;
+    }
+
+    const allAiDanmakuButtons = [
+        { el: btnLiveAiMatchDm, defaultLabel: '🤖 AI 識別視頻/圖片配彈幕' },
+        { el: btnLiveCanvasAiDm, defaultLabel: '🤖 AI畫面生詞' },
+        { el: btnDmStudioAiGen, defaultLabel: '🤖 AI 识别视频/图片获取弹幕话术' },
+        { el: btnWebAiDm, defaultLabel: '🤖 AI 识别视频/图片配弹幕' }
+    ];
+
+    function syncAllAiButtonsCooldownUI() {
+        if (isAiUnlimitedUnlocked) {
+            if (aiCooldownTimer) {
+                clearInterval(aiCooldownTimer);
+                aiCooldownTimer = null;
+            }
+            allAiDanmakuButtons.forEach(({ el, defaultLabel }) => {
+                if (!el) return;
+                el.disabled = false;
+                el.style.opacity = '1';
+                el.textContent = defaultLabel;
+            });
+            return false;
+        }
+        const elapsedMs = Date.now() - lastAiCallTimestamp;
+        const elapsedSec = Math.floor(elapsedMs / 1000);
+        const leftSec = TEAM_AI_COOLDOWN_SEC - elapsedSec;
+        if (lastAiCallTimestamp <= 0 || leftSec <= 0) {
+            if (aiCooldownTimer) {
+                clearInterval(aiCooldownTimer);
+                aiCooldownTimer = null;
+            }
+            allAiDanmakuButtons.forEach(({ el, defaultLabel }) => {
+                if (!el) return;
+                el.disabled = false;
+                el.style.opacity = '1';
+                el.textContent = defaultLabel;
+            });
+            return false;
+        }
+        allAiDanmakuButtons.forEach(({ el }) => {
+            if (!el) return;
+            el.disabled = true;
+            el.style.opacity = '0.82';
+            el.textContent = `⏳ 冷卻 ${leftSec}s (間隔≥30s)`;
+        });
+        return true;
+    }
+
+    function startAiButtonCooldown(initialTimestamp = Date.now()) {
+        if (isAiUnlimitedUnlocked) {
+            syncAllAiButtonsCooldownUI();
+            return;
+        }
+        lastAiCallTimestamp = initialTimestamp;
+        try {
+            localStorage.setItem('LAYA_GLOBAL_LAST_AI_TS', String(lastAiCallTimestamp));
+        } catch (e) {}
+        if (aiCooldownTimer) clearInterval(aiCooldownTimer);
+        syncAllAiButtonsCooldownUI();
+        aiCooldownTimer = setInterval(() => {
+            syncAllAiButtonsCooldownUI();
+        }, 400);
+    }
+
+    // 绑定「不限」私密小开关与密码验证交互（双向同步直播间面板与弹幕工坊面板）
+    function syncAiUnlimitedSwitchesUI() {
+        [swLiveAiUnl, swDmStudioAiUnl].forEach(sw => {
+            if (!sw) return;
+            sw.checked = isAiUnlimitedUnlocked;
+            const lbl = sw.closest('.ai-unl-mini-toggle');
+            if (lbl) lbl.classList.toggle('is-unlocked', isAiUnlimitedUnlocked);
+        });
+        if (isAiUnlimitedUnlocked) {
+            if (boxLiveAiUnlPwd) boxLiveAiUnlPwd.style.display = 'none';
+            if (boxDmStudioAiUnlPwd) boxDmStudioAiUnlPwd.style.display = 'none';
+        }
+    }
+
+    function attemptUnlockAiUnlimited(pwdInputEl, pwdBoxEl) {
+        const typed = pwdInputEl ? String(pwdInputEl.value || '').trim() : '';
+        if (pwdInputEl) pwdInputEl.value = '';
+        if (typed === AI_UNLIMITED_SECRET_PASSWORD) {
+            isAiUnlimitedUnlocked = true;
+            try { sessionStorage.setItem(AI_UNLIMITED_SESSION_KEY, '1'); } catch (_e) {}
+            if (pwdBoxEl) pwdBoxEl.style.display = 'none';
+            syncAiUnlimitedSwitchesUI();
+            syncAllAiButtonsCooldownUI();
+            updateLiveAiQuotaStatusText();
+            window.showToast('🔓 已開啟無限制 AI 生成模式（免 30 秒冷卻 · 不限每日次數）');
+        } else {
+            isAiUnlimitedUnlocked = false;
+            try { sessionStorage.removeItem(AI_UNLIMITED_SESSION_KEY); } catch (_e) {}
+            if (pwdBoxEl) pwdBoxEl.style.display = 'none';
+            syncAiUnlimitedSwitchesUI();
+            window.showToast('❌ 密碼不正確，未能開啟無限制模式');
+        }
+    }
+
+    function bindAiUnlimitedTogglePair(swEl, boxEl, inpEl, okBtnEl) {
+        if (!swEl) return;
+        swEl.addEventListener('change', () => {
+            if (swEl.checked) {
+                if (isAiUnlimitedUnlocked) {
+                    syncAiUnlimitedSwitchesUI();
+                    return;
+                }
+                // 先保持未解锁状态，弹出小巧密码输入框验证
+                swEl.checked = false;
+                if (boxEl) {
+                    const showNow = boxEl.style.display === 'none';
+                    boxEl.style.display = showNow ? 'inline-flex' : 'none';
+                    if (showNow && inpEl) {
+                        inpEl.value = '';
+                        setTimeout(() => inpEl.focus(), 20);
+                    }
+                }
+            } else {
+                isAiUnlimitedUnlocked = false;
+                try { sessionStorage.removeItem(AI_UNLIMITED_SESSION_KEY); } catch (_e) {}
+                if (boxEl) boxEl.style.display = 'none';
+                syncAiUnlimitedSwitchesUI();
+                syncAllAiButtonsCooldownUI();
+                updateLiveAiQuotaStatusText();
+                window.showToast('🔒 已恢復 30 秒冷卻與每日 40 次限制');
+            }
+        });
+        if (okBtnEl) {
+            okBtnEl.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                attemptUnlockAiUnlimited(inpEl, boxEl);
+            });
+        }
+        if (inpEl) {
+            inpEl.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    attemptUnlockAiUnlimited(inpEl, boxEl);
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    inpEl.value = '';
+                    if (boxEl) boxEl.style.display = 'none';
+                    syncAiUnlimitedSwitchesUI();
+                }
+            });
+        }
+    }
+
+    bindAiUnlimitedTogglePair(swLiveAiUnl, boxLiveAiUnlPwd, inLiveAiUnlPwd, btnLiveAiUnlOk);
+    bindAiUnlimitedTogglePair(swDmStudioAiUnl, boxDmStudioAiUnlPwd, inDmStudioAiUnlPwd, btnDmStudioAiUnlOk);
+    syncAiUnlimitedSwitchesUI();
+    syncAiDanmakuCountInputs(getTargetAiDanmakuCount(), false);
+
+    // 页面加载时若未处于无限制模式且仍在 30 秒冷却期内，自动恢复倒计时状态
+    if (!isAiUnlimitedUnlocked && lastAiCallTimestamp > 0 && (Date.now() - lastAiCallTimestamp) < TEAM_AI_COOLDOWN_SEC * 1000) {
+        startAiButtonCooldown(lastAiCallTimestamp);
+    }
+
+    // 支持从网址参数 ?ai_key=xxx 自动读取并持久化共享 Key
+    try {
+        const urlParams = new URLSearchParams(window.location.search);
+        const sharedKeyFromUrl = (urlParams.get('ai_key') || '').trim();
+        const sharedUrlFromUrl = (urlParams.get('ai_url') || '').trim();
+        if (sharedKeyFromUrl) {
+            localStorage.setItem('LAYA_LIVE_SHARED_AI_KEY', sharedKeyFromUrl);
+            if (inLiveAiGeminiKey) inLiveAiGeminiKey.value = sharedKeyFromUrl;
+        }
+        if (sharedUrlFromUrl) {
+            localStorage.setItem('LAYA_LIVE_SHARED_AI_URL', sharedUrlFromUrl);
+            if (inLiveAiGasUrl) inLiveAiGasUrl.value = sharedUrlFromUrl;
+        }
+    } catch (e) {}
+
+    function getActiveLiveAiKeyAndUrl() {
+        const inputKey = (inLiveAiGeminiKey && inLiveAiGeminiKey.value.trim()) || '';
+        const storedKey = localStorage.getItem('LAYA_LIVE_SHARED_AI_KEY') || '';
+        const finalKey = inputKey || storedKey || GLOBAL_SHARED_DEFAULT_AI_KEY;
+
+        const inputUrl = (inLiveAiGasUrl && inLiveAiGasUrl.value.trim() && inLiveAiGasUrl.value.trim() !== TEAM_AI_PASSCODE) ? inLiveAiGasUrl.value.trim() : '';
+        const storedUrl = localStorage.getItem('LAYA_LIVE_SHARED_AI_URL') || '';
+        const finalUrl = inputUrl || storedUrl || GLOBAL_SHARED_DEFAULT_AI_URL;
+
+        return { apiKey: finalKey, apiUrl: finalUrl };
+    }
+    setTimeout(() => {
+        getActiveLiveAiKeyAndUrl();
+        updateLiveAiQuotaStatusText();
+    }, 160);
+
+    if (btnLiveSaveAiKey) {
+        btnLiveSaveAiKey.addEventListener('click', () => {
+            const k = (inLiveAiGeminiKey && inLiveAiGeminiKey.value.trim()) || '';
+            const u = (inLiveAiGasUrl && inLiveAiGasUrl.value.trim()) || '';
+            if (k) localStorage.setItem('LAYA_LIVE_SHARED_AI_KEY', k);
+            if (u) localStorage.setItem('LAYA_LIVE_SHARED_AI_URL', u);
+            if (typeof window.triggerSaveStorage === 'function') window.triggerSaveStorage();
+            autoMatchLiveDanmakuByVideoAI(true, null);
+        });
+    }
+    if (btnLiveShareAiKey) {
+        btnLiveShareAiKey.addEventListener('click', () => {
+            const { apiKey, apiUrl } = getActiveLiveAiKeyAndUrl();
+            if (!apiKey && !apiUrl) {
+                window.showToast('🔑 請先在下方輸入框粘貼你的 AI API Key');
+                if (inLiveAiGeminiKey) inLiveAiGeminiKey.focus();
+                return;
+            }
+            const shareUrl = new URL(window.location.origin + window.location.pathname);
+            if (apiKey) shareUrl.searchParams.set('ai_key', apiKey);
+            if (apiUrl) shareUrl.searchParams.set('ai_url', apiUrl);
+            const finalLink = shareUrl.toString();
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(finalLink).then(() => {
+                    window.showToast('🌐 已複製帶 Key 的全員共享連結！任何人打開該連結都會自動生效');
+                }).catch(() => {
+                    window.prompt('複製以下全員共享連結發給大家即可直接使用你的 AI Key：', finalLink);
+                });
+            } else {
+                window.prompt('複製以下全員共享連結發給大家即可直接使用你的 AI Key：', finalLink);
             }
         });
     }
 
+    if (inLiveDanmakuList) {
+        inLiveDanmakuList.addEventListener('input', (e) => {
+            if (e && e.isTrusted && !window.__isRestoringStorage && !window.__isAutoRandomizing) {
+                if (typeof markFieldUserModified === 'function') markFieldUserModified('in-live-danmaku-list');
+                if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            }
+            renderLiveChatBubbles(false);
+        });
+        inLiveDanmakuList.addEventListener('paste', () => {
+            setTimeout(() => {
+                if (typeof markFieldUserModified === 'function') markFieldUserModified('in-live-danmaku-list');
+                normalizeLiveDanmakuTextarea(true);
+                renderLiveChatBubbles(false);
+                if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            }, 20);
+        });
+    }
+    if (btnLiveSplitDmLines) {
+        btnLiveSplitDmLines.addEventListener('click', () => {
+            const lines = normalizeLiveDanmakuTextarea(true);
+            liveChatCursor = 0;
+            renderLiveChatBubbles(false);
+            if (typeof window.triggerSaveStorage === 'function') window.triggerSaveStorage();
+            window.showToast(`↵ 已自動拆分為 ${lines.length} 行獨立彈幕`);
+        });
+    }
+    if (btnLiveToggleAiCfg && boxLiveAiVisionCfg) {
+        btnLiveToggleAiCfg.addEventListener('click', () => {
+            const isHidden = boxLiveAiVisionCfg.style.display === 'none';
+            boxLiveAiVisionCfg.style.display = isHidden ? 'block' : 'none';
+        });
+    }
+
+    /* ==========================================================================
+       ★ 需求一 & 需求四：真人说话风弹幕引擎（抖音29款黄脸表情白名单+去重+三形态混排+高质量离线兜底）与 AI 暗号重构
+       ========================================================================== */
+    // 已定稿抖音黄脸小表情白名单（共 29 个，严禁出现 🔥🎉💕💖🐑🌈🐳 等彩色符号 emoji）
+    const ALLOWED_DOUYIN_EMOJIS = [
+        // 笑 (5)
+        '😊', '😁', '😄', '😂', '🤣',
+        // 动作 (6)
+        '🤦', '😳', '😘', '🤗', '🙏', '👏',
+        // 情绪 (6)
+        '😭', '😢', '😅', '😲', '😡', '😴',
+        // 互动 (6)
+        '👍', '👌', '💪', '👀', '🐮', '🫶',
+        // 氛围 (6)
+        '❤️', '🌹', '🎁', '🎆', '🍺', '☕'
+    ];
+    const ALLOWED_SINGLE_EMOJI_SET = new Set(ALLOWED_DOUYIN_EMOJIS.filter(e => e !== '❤️'));
+
+    // 严禁出现的模板化 AI 高频套话正则
+    const BANNED_AI_CLICHE_REGEX = /(氛圍感拉滿|氛围感拉满|氣氛拉滿|气氛拉满|張力拉滿|张力拉满|狀態拉滿|状态拉满|直接拉滿|直接拉满|拉滿|拉满|治癒系天花板|治愈系天花板|純欲天花板|纯欲天花板|天花板|絕絕子|绝绝子|yyds|狠狠愛住|狠狠爱住|一整個拿捏住|一整个拿捏住|拿捏住|太頂了|太顶了|直接封神|封神|直接跪了|電影級質感|电影级质感|太治癒|太治愈|治癒了|治愈了)/i;
+
+    // 弹幕表情清洗守卫：只保留文字标点与 29 款抖音黄脸 emoji，剥离一切禁用彩色符号 emoji
+    function sanitizeDanmakuAllowedEmojisOnly(rawStr, stripAllEmojis = false) {
+        let s = String(rawStr || '')
+            .replace(/\u200D[\u2640\u2642]\uFE0F?/g, '')
+            .replace(/[\u{1F3FB}-\u{1F3FF}]/gu, '');
+        // 将红心统一映射为占位符 \uE001 再按码点过滤
+        s = s.replace(/\u2764\uFE0F?/g, stripAllEmojis ? '' : '\uE001');
+        s = s.replace(/[\uFE0E\uFE0F\u200D\u20E3]/g, '');
+        let out = '';
+        for (const ch of Array.from(s)) {
+            if (ch === '\uE001') {
+                if (!stripAllEmojis) out += '❤️';
+                continue;
+            }
+            if (ALLOWED_SINGLE_EMOJI_SET.has(ch)) {
+                if (!stripAllEmojis) out += ch;
+                continue;
+            }
+            if (/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u2600-\u27BF\u{1F000}-\u{1FAFF}]/u.test(ch)) {
+                continue;
+            }
+            out += ch;
+        }
+        return out.replace(/\s{2,}/g, ' ').trim();
+    }
+    window.__sanitizeDanmakuAllowedEmojisOnly = sanitizeDanmakuAllowedEmojisOnly;
+
+    function extractAllowedEmojisList(str) {
+        const clean = sanitizeDanmakuAllowedEmojisOnly(str, false).replace(/\u2764\uFE0F?/g, '\uE001');
+        const list = [];
+        for (const ch of Array.from(clean)) {
+            if (ch === '\uE001') list.push('❤️');
+            else if (ALLOWED_SINGLE_EMOJI_SET.has(ch)) list.push(ch);
+        }
+        return list;
+    }
+
+    // 高质量真人自然长句离线弹幕素材库（12~32字口语化长句、像海外华人日常看直播随口聊天、零AI腔，AI不可用时100%真实兜底）
+    const REAL_HUMAN_DANMAKU_CORPUS = {
+        general: [
+            '剛從溫哥華下班回來就刷到開播，今天這畫面清晰度看著真舒服',
+            '哈哈哈哈剛才那一下差點把我看樂了，這反應速度也是沒誰了',
+            '在這邊用WiFi看一點都不卡，主播今天整個狀態看著挺精神的',
+            '剛跟幾個朋友吃完宵夜回來，正好泡杯茶蹲在直播間聽一會兒',
+            '666這波操作確實穩，剛點進來沒兩分鐘就趕上最精彩的一段',
+            '主播這是幾點開播的呀，感覺今天直播間裡熟面孔老哥挺多的',
+            '哈哈哈評論區老哥們說話太逗了，看你們發彈幕比看電視還有意思',
+            '平時這個點正好忙完手頭的事，每次刷到都會留著聽十幾分鐘',
+            '剛順手分享給身邊兩個朋友了，大家都在問這是哪個平台的直播',
+            '老粉前排打個卡，今天這場聊天節奏把控得確實挺自然舒服的',
+            '順手點了幾十個讚支持一下，主播慢慢聊不用著急我們都在聽',
+            '看著挺接地氣的沒有那些花裡胡哨的套路，果斷點個關注不迷路',
+            '我在多倫多這邊剛吃完晚飯，打開手機第一眼就看到你在播了',
+            '剛才那個細節要不是彈幕老哥提醒，我光顧著聽講話差點沒注意到',
+            '今天收音效果比前兩天還要清楚，戴著耳機聽感覺就在旁邊聊天一樣',
+            '這角度打光剛剛好，整個背景看著特別乾淨舒服一點都不刺眼',
+            '本來準備睡覺了結果刷到這場，硬生生又精神抖擻看了快半小時',
+            '主播講話挺實在的，有什麼說什麼一點不端著，這種風格最耐看',
+            '悉尼這邊剛下午休息，摸魚進來聽兩句，直播間氣氛還是這麼熱鬧',
+            '剛才那句大實話真是說到心坎裡去了，評論區一排全在刷同感',
+            '有沒有也在北美西海岸時區的老哥，這個時間點看直播剛剛好',
+            '第一次刷到這個直播間，待了五分鐘感覺氛圍挺融洽就留下來了',
+            '哈哈看主播憋笑那個表情太真實了，隔著屏幕都跟著笑出聲來',
+            '今天在吉隆坡外面下大雨，宅在家裡看會兒直播喝杯冰美式挺愜意',
+            '這畫質真沒得挑，連後面背景裡的小細節都拍得一清二楚的',
+            '主播平時一般都什麼時間段開播呀，我好設個提醒下次準時過來',
+            '看了一圈還是這邊聊天最放鬆，沒有亂七八糟帶節奏的人真好',
+            '剛在車裡連著藍牙聽了一路，現在到家停好車繼續進來捧個場',
+            '不得不說這波臨場反應確實快，換一般人估計當場都要愣一下',
+            '大家進來的順手幫忙點點右下角讚唄，把直播間人氣再往上頂一頂'
+        ],
+        beauty_dance: [
+            '今天這套穿搭配色看著真顯氣質，平時是自己搭配的還是朋友挑的',
+            '這髮型確實挺適合你的臉型，比上禮拜那款看著還要清爽自然不少',
+            '剛刷到這畫面就捨不得往上划走了，笑起來彎彎的眼睛挺有感染力',
+            '主播今天這身衣服哪裡買的呀，看著版型挺正的能不能給個同款參考',
+            '鏡頭拉近皮膚狀態還是這麼抗打，這打光和妝容搭在一起剛剛好',
+            '哈哈剛才轉身那一下節奏卡得真準，看得出來私底下肯定練了不少遍',
+            '在海外刷了半天短視頻，難得遇到一個審美和氣質都在線的主播',
+            '這件上衣料子看著挺舒服的，日常出門穿肯定回頭率特別高',
+            '耐看型真的越看越順眼，說話溫溫柔柔的一點都不吵人挺加分的',
+            '前排給主播捧個場，要是待會兒方便的話能不能再跳一段剛才那個',
+            '項鍊和耳環配得挺精緻的，小小一個點綴把整套穿搭都提亮了',
+            '剛進來還以為是在拍雜誌花絮呢，這鏡頭感拿捏得確實很自然'
+        ],
+        music_singing: [
+            '這首歌前奏一響起來回憶直接湧上來了，主播嗓音唱這種慢歌真合適',
+            '高音上去那一下真穩一點都沒飄，不開混響清唱估計也特別能打',
+            '求問剛才唱的那首是什麼歌名呀，旋律挺抓耳的想加進我車載歌單裡',
+            '在溫哥華開夜車回家路上聽著這嗓音，一天的疲憊都消散一大半了',
+            '這伴奏音質調得挺舒服的人聲很突出，戴著降噪耳機聽簡直是享受',
+            '能不能點一首老歌呀，感覺主播這種偏溫暖的聲線唱粵語歌肯定好聽',
+            '不知不覺在直播間聽了快四十分鐘了，比平時自己亂切歌單舒服多了',
+            '換氣細節處理得挺專業的，以前是不是專門學過聲樂或者駐唱過呀',
+            '睡前刷到這種安安靜靜唱歌的直播間真不容易，果斷留著當晚安曲了',
+            '副歌那兩句轉音處理得太絲滑了，比好幾個翻唱版本聽著更有味道'
+        ],
+        mahjong_game: [
+            '臥槽這手牌居然能摸到這張關鍵張，主播今天這手氣簡直旺到沒邊了',
+            '剛才那張牌忍住沒打出去太明智了，不然對家估計當場就直接胡大了',
+            '哈哈哈哈對面估計現在還在納悶呢，怎麼算來算去最後還是防不住自摸',
+            '這波算牌思路確實清晰，換我坐在那兒十有八九早就拆錯搭子了',
+            '前排泡好茶圍觀高端局，看主播打牌比我自己上場搓兩圈還要刺激',
+            '別急別急這把牌型已經聽得很寬了，穩住節奏等一個自摸就徹底起飛',
+            '剛才那一下神預判真是看呆我了，怎麼猜到下家手裡剛好憋著那張的',
+            '過年跟家裡親戚打麻將要是能有主播一半冷靜，我也不至於年年發紅包',
+            '這局勢反轉得太快了，前一秒還捏把汗下一秒直接把全場鎮住了',
+            '666這牌技確實有點東西，什麼時候開個教學局帶帶我們這些菜鳥'
+        ],
+        drama_cinema: [
+            '剛才那個抬眼的微表情全是戲，一句重話沒說但壓迫感直接出來了',
+            '這段對手戲我來回看了好幾遍，兩個人台詞表面客氣其實句句都在試探',
+            '有沒有懂劇情的兄弟透露一下，後面這兩個人到底有沒有徹底攤牌呀',
+            '導演這段運鏡和配樂卡得太準了，門關上那一秒整個懸念全都立住了',
+            '第一次看的時候光顧著看熱鬧，現在二刷才發現前面茶杯那裡早有伏筆',
+            '還是實力派老演員看著過癮，光靠眼神變化就能把人物心理演得明明白白',
+            '這畫質修復得真乾淨連衣領紋理都清清楚楚，比之前刷到的模糊片段強多了',
+            '最後那句話越琢磨越有深意，職場裡混過幾年的人一看就懂裡面的門道',
+            '求問這是哪部劇的第幾集呀，看這幾分鐘片段直接把胃口吊起來了',
+            '節奏一點都不拖泥帶水，短短幾十秒就把幾方人物的利害關係交代清楚了'
+        ]
+    };
+
+    // 动态长句口语组合生成器：当单次生成 50~150 条或连续多批生成时，自动组合生成绝不与历史重复的海外华人真实长句（900+ 种自然组合）
+    const LONG_DM_OPENERS = [
+        '剛在溫哥華忙完手頭工作點進來，', '多倫多這邊剛吃完晚飯刷到你，', '在悉尼家裡泡了杯熱茶邊喝邊看，',
+        '剛從洛杉磯超市買完菜回來打開手機，', '吉隆坡這邊晚上正好沒事做進來蹲會兒，', '新加坡下班地鐵上戴著耳機看直播，',
+        '剛在西雅圖跟朋友聚完餐回到家，', '台北這邊剛忙完一天的事進來透口氣，', '在墨爾本陽台上吹著晚風刷到這場，',
+        '紐約法拉盛剛吃完宵夜回來躺沙發上，', '香港九龍這邊剛到家打開手機就看到了，', '在灣區剛加完班出來透口氣刷到開播，',
+        '倫敦這邊時間剛剛好不用熬夜就能看，', '奧克蘭這邊週末在家休息順手點進來，', '在東京新宿剛吃完拉麵回來刷到直播，',
+        '休斯頓這邊剛停好車在車裡看兩分鐘，', '芝加哥這邊外面挺冷的宅家看直播剛好，', '檳城這邊剛喝完早茶進來打個卡，',
+        '剛把直播間連結發給老同學一起看，', '刷了一晚上短視頻最後還是停在這兒了，'
+    ];
+    const LONG_DM_BODIES = [
+        '感覺今天直播間整體節奏特別舒服一點都不吵', '畫面清晰度真不錯連細節都看得清清楚楚',
+        '主播說話慢條斯理的聽著讓人挺放鬆挺解壓', '評論區這幫老哥聊天氛圍真好沒有人亂帶節奏',
+        '剛才那一段確實挺有意思的我看得都笑出聲了', '用這邊家裡寬帶看高清畫質一點卡頓都沒有',
+        '今天這場在線人數漲得挺快看來大家都愛看這種', '主播這臨場接話的反應速度確實比一般人快不少',
+        '背景燈光調得挺柔和的盯著屏幕看久了也不累眼', '順手把小讚點滿支持一下希望主播今天多播一會兒',
+        '這種實實在在聊天的直播間現在真的越來越難得了', '剛才講的那個觀點挺中肯的聽完確實挺有共鳴',
+        '不管是收音還是畫面構圖都弄得挺用心的必須點讚', '看主播狀態這麼飽滿連帶著我們看直播的心情也好了',
+        '待了十幾分鐘感覺像老朋友嘮家常一樣特別自然', '已經默默點好關注了以後這個點有空就過來捧場'
+    ];
+
+    function synthesizeFreshLongHumanDanmaku(avoidSet) {
+        for (let tries = 0; tries < 80; tries++) {
+            const op = LONG_DM_OPENERS[Math.floor(Math.random() * LONG_DM_OPENERS.length)];
+            const bd = LONG_DM_BODIES[Math.floor(Math.random() * LONG_DM_BODIES.length)];
+            const candidate = `${op}${bd}`;
+            if (!isDanmakuTextAlreadyUsed(candidate, avoidSet)) {
+                return candidate;
+            }
+        }
+        return `${LONG_DM_OPENERS[Math.floor(Math.random() * LONG_DM_OPENERS.length)]}今天直播間氣氛真不錯，前排支持一下`;
+    }
+
+    // 同一直播会话级弹幕去重记忆池 + 上一条表情记忆（确保不重复、连续多条不用同表情）
+    const liveSessionUsedDanmakuSet = new Set();
+    let lastBatchTailEmoji = '';
+
+    function buildThemedHumanPhrases(themeText, secretCode) {
+        const rawT = String(themeText || '').trim();
+        const tradTheme = typeof window.toStageTrad === 'function' ? window.toStageTrad(rawT) : rawT;
+        const codeStr = String(secretCode || '4748').trim() || '4748';
+        const res = [];
+        if (/穿搭|衣服|裙|好看|美|顏值|颜值|妝|妆/.test(rawT)) {
+            res.push(
+                '今天這套穿搭整體配色真好看，看著特別顯氣質',
+                '主播這身衣服版型挺正的，平時在哪家店買的呀',
+                '這身搭配確實很適合你，鏡頭前看著清爽又大方',
+                '剛進來就被今天這套穿搭吸引了，求個同款連結參考'
+            );
+        } else if (/連結|链接|多少錢|多少钱|買|买|同款|價格|价格|福利/.test(rawT)) {
+            res.push(
+                '請問這個現在是什麼價格呀，海外這邊能直接拍嗎',
+                '看著質量挺紮實的，有購買連結的話麻煩發一下唄',
+                '剛進來沒聽清怎麼買，老粉能不能指個路去哪裡拍',
+                '同款連結安排一下吧，剛好最近正想買一個這樣的'
+            );
+        } else if (/心情|聊|陪|晚安|開心|开心/.test(rawT)) {
+            res.push(
+                '今天忙完一天過來聽主播聊聊天，整個人都放鬆不少',
+                '哈哈看主播今天心情挺不錯的，隔著屏幕都能感受到開心',
+                '晚上好呀主播，泡了杯熱茶準備在直播間安安靜靜陪聊會兒'
+            );
+        } else if (tradTheme) {
+            const shortKw = tradTheme.slice(0, 10);
+            res.push(
+                `專門衝著「${shortKw}」點進來的，講得確實挺到位`,
+                `剛看到${shortKw}這個話題就留步了，主播多聊兩句唄`
+            );
+        }
+        res.push(
+            `剛看到提示先把暗號 ${codeStr} 發在公屏上打個卡`,
+            `${codeStr} 已經發出來啦，看看能不能觸發專屬福利互動`,
+            `跟上大部隊節奏發個 ${codeStr}，主播看到記得翻個牌呀`
+        );
+        return res;
+    }
+
+    function insertEmojiRandomPosition(pureText, emoji, seedIdx = 0) {
+        const chars = Array.from(String(pureText || '').trim());
+        if (chars.length === 0) return emoji;
+        const roll = (seedIdx + Math.floor(Math.random() * 3)) % 3;
+        if (roll === 0) {
+            return `${emoji}${chars.join('')}`;
+        }
+        if (roll === 1 && chars.length >= 6) {
+            const commaPos = chars.findIndex((c, idx) => idx >= 3 && idx <= chars.length - 3 && (c === '，' || c === ','));
+            const mid = commaPos > 0 ? (commaPos + 1) : Math.max(2, Math.min(chars.length - 2, Math.floor(chars.length / 2)));
+            return `${chars.slice(0, mid).join('')}${emoji}${chars.slice(mid).join('')}`;
+        }
+        return `${chars.join('')}${emoji}`;
+    }
+
+    // 核心合成器（V62 升级）：
+    // - 默认生成 25 条，支持手动指定 1 ~ 150 条（输出条数 100% 精确等于请求条数）
+    // - 内容更长更自然（12~34字真实口语长句为主），严禁 AI 套话，严禁与历史已生成弹幕重复
+    // - 发言人名字 100% 互不重复且 >= 85% 为海外华人男性名字（优先采纳并校验 AI 生成的新名字，撞名自动替换）
+    // - 29 款抖音黄脸表情严格去重，绝不在同批重复同一个表情
+    function composeAuthenticLiveDanmakuBatch(options = {}) {
+        const {
+            rawCandidateLines = [],
+            category = 'general',
+            contextText = '',
+            forceIncludeSecret = null,
+            totalRows = getTargetAiDanmakuCount()
+        } = options;
+
+        const targetTotal = Math.min(150, Math.max(1, parseInt(totalRows, 10) || 25));
+        const isSimp = window.__currentLangMode === 'simp';
+        const joinWord = isSimp ? '来了' : '來了';
+        const secretOn = forceIncludeSecret !== null
+            ? !!forceIncludeSecret
+            : !!(swLiveAiSecret && swLiveAiSecret.checked);
+        const secretCode = (inLiveSecretCode && inLiveSecretCode.value.trim()) ? inLiveSecretCode.value.trim() : '4748';
+        const secretTheme = (inLiveSecretTheme && inLiveSecretTheme.value.trim()) ? inLiveSecretTheme.value.trim() : '夸主播今天这套穿搭好看';
+
+        if (liveSessionUsedDanmakuSet.size > 400) {
+            liveSessionUsedDanmakuSet.clear();
+        }
+
+        // 收集 AI 候选行中的「AI 生成昵称」与「长句文案」
+        const aiNickCandidates = [];
+        const purePhraseQueue = [];
+        const batchPhraseNormSet = new Set();
+
+        const pushCleanPhrase = (rawMsg, allowShort = false) => {
+            let txt = sanitizeDanmakuAllowedEmojisOnly(rawMsg, true)
+                .replace(/^[：:\-\s]+/, '')
+                .trim();
+            if (!txt) return;
+            if (BANNED_AI_CLICHE_REGEX.test(txt)) return;
+            const charLen = Array.from(txt).length;
+            if (charLen < (allowShort ? 4 : 8) || charLen > 56) return;
+            const stageTxt = (!isSimp && typeof window.toStageTrad === 'function') ? window.toStageTrad(txt) : txt;
+            const normKey = normalizeIdentityGuardKey(stageTxt);
+            if (!normKey || batchPhraseNormSet.has(normKey)) return;
+            if (!isDanmakuTextAlreadyUsed(stageTxt, batchPhraseNormSet) && !liveSessionUsedDanmakuSet.has(stageTxt)) {
+                batchPhraseNormSet.add(normKey);
+                purePhraseQueue.push(stageTxt);
+            }
+        };
+
+        if (secretOn) {
+            buildThemedHumanPhrases(secretTheme, secretCode).forEach(m => pushCleanPhrase(m, true));
+        }
+
+        (rawCandidateLines || []).forEach(line => {
+            const trimmed = String(line || '').trim();
+            if (!trimmed) return;
+            const joinMatch = trimmed.match(/^([^\s:：]+)\s+(來了|来了|進入直播間|进入直播间)[！!~～]*$/);
+            if (joinMatch) {
+                const jn = sanitizeDanmakuAllowedEmojisOnly(joinMatch[1].trim(), true);
+                if (jn && jn.length >= 2 && jn.length <= 13) aiNickCandidates.push(jn);
+                return;
+            }
+            const cIdx = trimmed.indexOf('：') !== -1 ? trimmed.indexOf('：') : trimmed.indexOf(':');
+            if (cIdx > 0) {
+                const rawNick = sanitizeDanmakuAllowedEmojisOnly(trimmed.slice(0, cIdx).trim(), true);
+                if (rawNick && rawNick.length >= 2 && rawNick.length <= 13) {
+                    aiNickCandidates.push(rawNick);
+                }
+                pushCleanPhrase(trimmed.slice(cIdx + 1).trim(), false);
+            } else {
+                pushCleanPhrase(trimmed, false);
+            }
+        });
+
+        const cleanTokens = String(contextText || '')
+            .replace(/#[\S]+/g, m => ' ' + m.slice(1) + ' ')
+            .split(/[\s,，。！？!?:：；;、/\-—_（）()【】\[\]《》""''「」]+/)
+            .map(s => s.trim())
+            .filter(s => s.length >= 2 && s.length <= 8 && !/^(mp4|mov|webm|video|screenrecording|IMG|VID|作者声明|虚构演绎|仅供娱乐|小王小王)$/i.test(s));
+        if (cleanTokens.length > 0) {
+            pushCleanPhrase(`專門衝著「${cleanTokens[0]}」點進來的，這畫面看著確實挺過癮`, false);
+        }
+
+        const catPool = (REAL_HUMAN_DANMAKU_CORPUS[category] || []).slice().sort(() => Math.random() - 0.5);
+        const genPool = REAL_HUMAN_DANMAKU_CORPUS.general.slice().sort(() => Math.random() - 0.5);
+        [...catPool, ...genPool].forEach(m => pushCleanPhrase(m, false));
+
+        // 若单次请求数量较大（如 50 ~ 150 条），自动使用长句合成器补足 100% 不重复的海外华人真实长句
+        let synthGuard = 0;
+        while (purePhraseQueue.length < targetTotal + 6 && synthGuard++ < targetTotal * 3) {
+            const synthTxt = synthesizeFreshLongHumanDanmaku(batchPhraseNormSet);
+            const stageSynth = (!isSimp && typeof window.toStageTrad === 'function') ? window.toStageTrad(synthTxt) : synthTxt;
+            const nk = normalizeIdentityGuardKey(stageSynth);
+            if (nk && !batchPhraseNormSet.has(nk)) {
+                batchPhraseNormSet.add(nk);
+                purePhraseQueue.push(stageSynth);
+            }
+        }
+
+        // 准备 29 款抖音黄脸去重表情池（同批内绝不重复使用同一款表情）
+        const emojiDeck = ALLOWED_DOUYIN_EMOJIS.slice().sort(() => Math.random() - 0.5);
+        const usedBatchEmojis = new Set();
+        const claimDistinctEmoji = () => {
+            for (let i = 0; i < emojiDeck.length; i++) {
+                const em = emojiDeck[i];
+                if (!usedBatchEmojis.has(em) && em !== lastBatchTailEmoji) {
+                    usedBatchEmojis.add(em);
+                    lastBatchTailEmoji = em;
+                    return em;
+                }
+            }
+            return '';
+        };
+
+        // 精确计算「评论行 + 进场行 = targetTotal」
+        const joinCount = targetTotal <= 4 ? 0 : Math.max(1, Math.min(18, Math.round(targetTotal * 0.14)));
+        const commentCount = Math.max(1, targetTotal - joinCount);
+
+        let pureEmojiCount = 0;
+        let textWithEmojiCount = 0;
+        if (commentCount <= 2) {
+            pureEmojiCount = 0;
+            textWithEmojiCount = Math.min(1, commentCount);
+        } else {
+            pureEmojiCount = Math.min(3, Math.max(1, Math.floor(commentCount * 0.06)));
+            // 控制带表情总条数不超过 25 条，确保即使一次生成 150 条也 100% 不会重复任何一个黄脸表情！
+            textWithEmojiCount = Math.min(22, Math.max(2, Math.round((commentCount - pureEmojiCount) * 0.42)));
+        }
+        const pureTextCount = Math.max(0, commentCount - pureEmojiCount - textWithEmojiCount);
+
+        const formSlots = [
+            ...Array(pureTextCount).fill('pure_text'),
+            ...Array(textWithEmojiCount).fill('text_emoji'),
+            ...Array(pureEmojiCount).fill('pure_emoji')
+        ];
+        for (let i = formSlots.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = formSlots[i];
+            formSlots[i] = formSlots[j];
+            formSlots[j] = tmp;
+        }
+
+        // 严格保证整批所有发言人与进场人名中 >= 85% 为海外华人男性，且 100% 全局不重名！
+        const maleQuotaCount = Math.ceil(targetTotal * 0.86);
+        const genderSlots = [
+            ...Array(maleQuotaCount).fill(true),
+            ...Array(Math.max(0, targetTotal - maleQuotaCount)).fill(false)
+        ];
+        for (let i = genderSlots.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const t = genderSlots[i];
+            genderSlots[i] = genderSlots[j];
+            genderSlots[j] = t;
+        }
+
+        const batchUsedNames = new Set();
+        const batchUsedNormNames = new Set();
+        let genderCursor = 0;
+
+        const allocateVerifiedUniqueNick = () => {
+            const wantMale = genderSlots[genderCursor++ % genderSlots.length] !== false;
+            const foundIdx = aiNickCandidates.findIndex(candAi => {
+                const candStage = (!isSimp && typeof window.toStageTrad === 'function') ? window.toStageTrad(candAi) : candAi;
+                if (wantMale && isLikelyFemaleNickname(candStage)) return false;
+                if (!wantMale && !isLikelyFemaleNickname(candStage)) return false;
+                return !isNicknameAlreadyUsed(candStage, batchUsedNormNames);
+            });
+            if (foundIdx !== -1) {
+                const pickedRaw = aiNickCandidates.splice(foundIdx, 1)[0];
+                const candStage = (!isSimp && typeof window.toStageTrad === 'function') ? window.toStageTrad(pickedRaw) : pickedRaw;
+                recordNicknameAsUsed(candStage);
+                batchUsedNames.add(candStage);
+                batchUsedNormNames.add(normalizeIdentityGuardKey(candStage));
+                return candStage;
+            }
+            const claimed = validateOrReplaceAiNickname('', batchUsedNames, wantMale);
+            const finalStage = (!isSimp && typeof window.toStageTrad === 'function') ? window.toStageTrad(claimed) : claimed;
+            batchUsedNames.add(finalStage);
+            batchUsedNormNames.add(normalizeIdentityGuardKey(finalStage));
+            return finalStage;
+        };
+
+        let phraseCursor = 0;
+        const commentRows = [];
+        const batchMsgSet = new Set();
+
+        formSlots.forEach((formType, idx) => {
+            const nick = allocateVerifiedUniqueNick();
+            let finalMsg = '';
+            if (formType === 'pure_emoji') {
+                const em1 = claimDistinctEmoji() || ALLOWED_DOUYIN_EMOJIS[idx % ALLOWED_DOUYIN_EMOJIS.length];
+                if (idx % 2 === 1 && (emojiDeck.length - usedBatchEmojis.size) > 4) {
+                    const em2 = claimDistinctEmoji();
+                    finalMsg = em2 ? `${em1}${em2}` : em1;
+                } else {
+                    finalMsg = em1;
+                }
+            } else {
+                while (phraseCursor < purePhraseQueue.length && batchMsgSet.has(purePhraseQueue[phraseCursor])) {
+                    phraseCursor++;
+                }
+                const basePhrase = purePhraseQueue[phraseCursor++] || synthesizeFreshLongHumanDanmaku(batchPhraseNormSet);
+                batchMsgSet.add(basePhrase);
+                liveSessionUsedDanmakuSet.add(basePhrase);
+                recordDanmakuTextAsUsed(basePhrase);
+
+                if (formType === 'text_emoji') {
+                    const em = claimDistinctEmoji();
+                    finalMsg = em ? insertEmojiRandomPosition(basePhrase, em, idx) : basePhrase;
+                } else {
+                    finalMsg = basePhrase;
+                }
+            }
+            liveSessionUsedDanmakuSet.add(finalMsg);
+            commentRows.push(`${nick}：${finalMsg}`);
+        });
+
+        // 均匀穿插 joinCount 条「海外华人观众昵称 来了」进场行，使最终总行数 100% 精确等于 targetTotal
+        if (joinCount <= 0) {
+            return commentRows.slice(0, targetTotal);
+        }
+        const finalLines = [];
+        const step = Math.max(1, Math.floor(commentRows.length / (joinCount + 1)));
+        let joinsInserted = 0;
+        commentRows.forEach((row, idx) => {
+            finalLines.push(row);
+            if (joinsInserted < joinCount && ((idx + 1) % step === 0)) {
+                finalLines.push(`${allocateVerifiedUniqueNick()} ${joinWord}`);
+                joinsInserted++;
+            }
+        });
+        while (joinsInserted < joinCount) {
+            finalLines.push(`${allocateVerifiedUniqueNick()} ${joinWord}`);
+            joinsInserted++;
+        }
+
+        return finalLines.slice(0, targetTotal);
+    }
+    window.__composeAuthenticLiveDanmakuBatch = composeAuthenticLiveDanmakuBatch;
+
+    // ★ 多场景分行弹幕预设池（真人短句 + 抖音黄脸去重 + 三形态混排）
+    const LIVE_AI_SCENE_DANMAKU_POOLS = {
+        classic: () => composeAuthenticLiveDanmakuBatch({ category: 'general' }),
+        beauty_dance: () => composeAuthenticLiveDanmakuBatch({ category: 'beauty_dance' }),
+        music_singing: () => composeAuthenticLiveDanmakuBatch({ category: 'music_singing' }),
+        mahjong_game: () => composeAuthenticLiveDanmakuBatch({ category: 'mahjong_game' }),
+        drama_cinema: () => composeAuthenticLiveDanmakuBatch({ category: 'drama_cinema' })
+    };
+
+    /* ==========================================================================
+       ★ 需求四：AI 暗号功能重构（默认关闭；开启后可编辑主题与暗号[默认4748]，含可编辑参考案例模板与直播间醒目引导）
+       ========================================================================== */
+    const swLiveAiSecret = document.getElementById('sw-live-ai-secret');
+    const boxLiveAiSecretBody = document.getElementById('box-live-ai-secret-body');
+    const txtLiveSecretStateBadge = document.getElementById('txt-live-secret-state-badge');
+    const inLiveSecretTheme = document.getElementById('in-live-secret-theme');
+    const inLiveSecretCode = document.getElementById('in-live-secret-code');
+    const selLiveSecretPos = document.getElementById('sel-live-secret-pos');
+    const inLiveSecretGuideTxt = document.getElementById('in-live-secret-guide-txt');
+    const btnLiveSecretGenDm = document.getElementById('btn-live-secret-gen-dm');
+    const inLiveSecretExTheme = document.getElementById('in-live-secret-ex-theme');
+    const inLiveSecretExCode = document.getElementById('in-live-secret-ex-code');
+    const inLiveSecretExDesc = document.getElementById('in-live-secret-ex-desc');
+    const btnLiveApplySecretExample = document.getElementById('btn-live-apply-secret-example');
+    const liveSecretTopBadge = document.getElementById('live-secret-top-badge');
+    const liveSecretTopTxt = document.getElementById('live-secret-top-txt');
+    const liveSecretGuideBar = document.getElementById('live-secret-guide-bar');
+    const liveSecretGuideDisp = document.getElementById('live-secret-guide-disp');
+
+    function renderLiveAiSecretState(shouldSave = false) {
+        const isEnabled = !!(swLiveAiSecret && swLiveAiSecret.checked);
+        const secretCode = (inLiveSecretCode && inLiveSecretCode.value.trim()) ? inLiveSecretCode.value.trim() : '4748';
+        const posMode = (selLiveSecretPos && selLiveSecretPos.value) ? selLiveSecretPos.value : 'guide-bar';
+        const rawGuideTpl = (inLiveSecretGuideTxt && inLiveSecretGuideTxt.value.trim())
+            ? inLiveSecretGuideTxt.value.trim()
+            : '公屏發送暗號【{code}】觸發專屬互動彈幕';
+        const resolvedGuide = rawGuideTpl.replace(/\{code\}|4748/g, secretCode);
+        const stageGuideTxt = typeof window.toStageTrad === 'function' ? window.toStageTrad(resolvedGuide) : resolvedGuide;
+        const stageTopTxt = (window.__currentLangMode === 'simp' ? '暗号 ' : '暗號 ') + secretCode;
+
+        if (boxLiveAiSecretBody) {
+            boxLiveAiSecretBody.style.display = isEnabled ? 'block' : 'none';
+        }
+        if (txtLiveSecretStateBadge) {
+            txtLiveSecretStateBadge.textContent = isEnabled ? `已开启 · 暗号 ${secretCode}` : '默认已关闭';
+            txtLiveSecretStateBadge.style.background = isEnabled ? 'rgba(16, 185, 129, 0.28)' : 'rgba(100, 116, 139, 0.35)';
+            txtLiveSecretStateBadge.style.color = isEnabled ? '#6ee7b7' : '#cbd5e1';
+        }
+        if (liveSecretTopTxt) liveSecretTopTxt.textContent = stageTopTxt;
+        if (liveSecretGuideDisp) liveSecretGuideDisp.textContent = stageGuideTxt;
+
+        const showTopBadge = isEnabled && (posMode === 'top-pill' || posMode === 'both');
+        const showGuideBar = isEnabled && (posMode === 'guide-bar' || posMode === 'both');
+        if (liveSecretTopBadge) liveSecretTopBadge.style.display = showTopBadge ? 'inline-flex' : 'none';
+        if (liveSecretGuideBar) liveSecretGuideBar.style.display = showGuideBar ? 'inline-flex' : 'none';
+
+        if (shouldSave && !window.__isRestoringStorage && typeof triggerSaveStorage === 'function') {
+            triggerSaveStorage();
+        }
+    }
+
+    if (swLiveAiSecret) {
+        swLiveAiSecret.addEventListener('change', () => {
+            renderLiveAiSecretState(true);
+            window.showToast(swLiveAiSecret.checked
+                ? `🔑 已開啟 AI 暗號互動（暗號：${inLiveSecretCode?.value || '4748'}）`
+                : '🙈 已關閉 AI 暗號互動');
+        });
+    }
+    [inLiveSecretTheme, inLiveSecretCode, inLiveSecretGuideTxt, inLiveSecretExTheme, inLiveSecretExCode, inLiveSecretExDesc].forEach(el => {
+        if (!el) return;
+        el.addEventListener('input', () => renderLiveAiSecretState(true));
+    });
+    if (selLiveSecretPos) {
+        selLiveSecretPos.addEventListener('change', () => renderLiveAiSecretState(true));
+    }
+    if (btnLiveApplySecretExample) {
+        btnLiveApplySecretExample.addEventListener('click', () => {
+            const exTheme = (inLiveSecretExTheme && inLiveSecretExTheme.value.trim()) || '夸主播今天这套穿搭好看';
+            const exCode = (inLiveSecretExCode && inLiveSecretExCode.value.trim()) || '4748';
+            if (inLiveSecretTheme) inLiveSecretTheme.value = exTheme;
+            if (inLiveSecretCode) inLiveSecretCode.value = exCode;
+            if (inLiveSecretGuideTxt) inLiveSecretGuideTxt.value = `公屏發送暗號【${exCode}】觸發專屬互動彈幕`;
+            renderLiveAiSecretState(true);
+            window.showToast(`📋 已套用參考案例：主題「${exTheme}」· 暗號「${exCode}」`);
+        });
+    }
+
+    async function triggerSecretThemeDanmakuGeneration(fromViewerSend = false) {
+        if (renderTarget && renderTarget.classList.contains('mode-mobile-port') && !renderTarget.classList.contains('dy-live-open')) {
+            enterLayaLiveRoom();
+        }
+        const secretCode = (inLiveSecretCode && inLiveSecretCode.value.trim()) || '4748';
+        const secretTheme = (inLiveSecretTheme && inLiveSecretTheme.value.trim()) || '夸主播今天这套穿搭好看';
+        const targetRows = getTargetAiDanmakuCount();
+        const sinceLastSec = Math.floor((Date.now() - lastAiCallTimestamp) / 1000);
+        const canCallCloudAi = (isAiUnlimitedUnlocked || lastAiCallTimestamp === 0 || sinceLastSec >= TEAM_AI_COOLDOWN_SEC)
+            && getDailyAiQuotaState().remain > 0
+            && verifyTeamAiPasscode(false);
+
+        let aiLines = null;
+        if (canCallCloudAi && !fromViewerSend) {
+            startAiButtonCooldown(Date.now());
+            try {
+                const { frames } = await extractCurrentVideoFramesAndStats(null);
+                aiLines = await requestCloudVisionVideoDanmaku(frames, `互動主題：${secretTheme}；觀眾暗號：${secretCode}`, targetRows);
+                if (aiLines && aiLines.length >= 4) consumeOneDailyAiQuota();
+            } catch (e) {
+                aiLines = null;
+            }
+            syncAllAiButtonsCooldownUI();
+        }
+
+        const lines = composeAuthenticLiveDanmakuBatch({
+            rawCandidateLines: aiLines || [],
+            category: 'beauty_dance',
+            contextText: secretTheme,
+            forceIncludeSecret: true,
+            totalRows: targetRows
+        });
+        if (inLiveDanmakuList) {
+            markFieldUserModified('in-live-danmaku-list');
+            inLiveDanmakuList.value = lines.join('\n');
+        }
+        liveChatCursor = 0;
+        renderLiveChatBubbles(false);
+        restartLiveChatRollTimer();
+        triggerSaveStorage();
+        window.showToast(`🔑 已圍繞主題「${secretTheme}」與暗號「${secretCode}」生成真人彈幕`);
+    }
+
+    if (btnLiveSecretGenDm) {
+        btnLiveSecretGenDm.addEventListener('click', () => triggerSecretThemeDanmakuGeneration(false));
+    }
+    [liveSecretTopBadge, liveSecretGuideBar].forEach(el => {
+        if (!el) return;
+        el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            triggerSecretThemeDanmakuGeneration(true);
+        });
+        el.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            const curCode = (inLiveSecretCode && inLiveSecretCode.value.trim()) || '4748';
+            const nextCode = window.prompt('修改直播間互動暗號：', curCode);
+            if (nextCode && nextCode.trim()) {
+                if (inLiveSecretCode) inLiveSecretCode.value = nextCode.trim();
+                renderLiveAiSecretState(true);
+                window.showToast(`✅ 互動暗號已修改為：${nextCode.trim()}`);
+            }
+        });
+    });
+    // 初始化确保默认关闭隐藏
+    renderLiveAiSecretState(false);
+
+    let randDmPoolIndex = 0;
+    if (btnLiveRandDmBatch) {
+        btnLiveRandDmBatch.addEventListener('click', () => {
+            if (renderTarget && renderTarget.classList.contains('mode-mobile-port') && !renderTarget.classList.contains('dy-live-open')) {
+                enterLayaLiveRoom();
+            }
+            const keys = Object.keys(LIVE_AI_SCENE_DANMAKU_POOLS);
+            randDmPoolIndex = (randDmPoolIndex + 1) % keys.length;
+            const pickedKey = keys[randDmPoolIndex];
+            const poolBuilder = LIVE_AI_SCENE_DANMAKU_POOLS[pickedKey];
+            const lines = typeof poolBuilder === 'function' ? poolBuilder() : composeAuthenticLiveDanmakuBatch({ category: 'general' });
+            if (inLiveDanmakuList) {
+                markFieldUserModified('in-live-danmaku-list');
+                inLiveDanmakuList.value = lines.join('\n');
+            }
+            liveChatCursor = 0;
+            renderLiveChatBubbles(false);
+            restartLiveChatRollTimer();
+            if (typeof window.triggerSaveStorage === 'function') window.triggerSaveStorage();
+            window.showToast(`🎲 已換一批真人風格彈幕（共 ${lines.length} 條 · 黃臉表情不重複）`);
+        });
+    }
+
+    // ★ 从当前预览视频或图片即时截取最多 2 张高清关键帧 Base64 (宽 420px, JPEG 0.72，兼顾字幕清晰度与省流) + 视觉色彩/人像特征分析
+    async function extractCurrentVideoFramesAndStats(preFrames = null) {
+        const previewVid = document.getElementById('preview-video');
+        const previewImg = document.getElementById('preview-img');
+        const rawCandidates = [];
+        const isImgMode = (window.PlayerEngine && window.PlayerEngine.isVideoMode === false)
+            || (previewImg && previewImg.style.display !== 'none' && (!previewVid || previewVid.style.display === 'none'));
+
+        // 0) 若当前处于图片模式（用户上传的是图片），优先直接截取当前图片画面！
+        if (isImgMode && previewImg && previewImg.naturalWidth > 0) {
+            try {
+                const c = document.createElement('canvas');
+                const iw = previewImg.naturalWidth || 640;
+                const ih = previewImg.naturalHeight || 360;
+                c.width = Math.min(420, iw);
+                c.height = Math.round(c.width * (ih / iw)) || 236;
+                c.getContext('2d').drawImage(previewImg, 0, 0, c.width, c.height);
+                rawCandidates.push(c.toDataURL('image/jpeg', 0.75));
+            } catch (e) {}
+        }
+
+        // 1) 若当前为视频模式，截取当前画面正在展示的实时视频帧（若视频刚加载停在 0.0s 片头黑屏且处于暂停状态，自动微调到 0.8s 抓取真实画面）
+        if (!isImgMode && previewVid && previewVid.videoWidth > 0 && previewVid.style.display !== 'none') {
+            try {
+                if (previewVid.paused && previewVid.currentTime < 0.18 && previewVid.duration > 1.0) {
+                    await new Promise((resolve) => {
+                        const onSeeked = () => {
+                            previewVid.removeEventListener('seeked', onSeeked);
+                            resolve();
+                        };
+                        previewVid.addEventListener('seeked', onSeeked);
+                        try {
+                            previewVid.currentTime = Math.min(1.2, previewVid.duration * 0.2);
+                        } catch (e) {
+                            resolve();
+                        }
+                        setTimeout(resolve, 220);
+                    });
+                }
+                const c = document.createElement('canvas');
+                const vw = previewVid.videoWidth || 640;
+                const vh = previewVid.videoHeight || 360;
+                c.width = Math.min(420, vw);
+                c.height = Math.round(c.width * (vh / vw)) || 236;
+                c.getContext('2d').drawImage(previewVid, 0, 0, c.width, c.height);
+                rawCandidates.push(c.toDataURL('image/jpeg', 0.72));
+            } catch (e) {}
+        }
+
+        if (Array.isArray(preFrames) && preFrames.length > 0) {
+            preFrames.forEach(f => {
+                if (f && rawCandidates.length < 4) rawCandidates.push(f);
+            });
+        }
+        if (Array.isArray(window.__lastExtractedVideoFrames) && window.__lastExtractedVideoFrames.length > 0) {
+            window.__lastExtractedVideoFrames.forEach(f => {
+                if (f && rawCandidates.length < 4) rawCandidates.push(f);
+            });
+        }
+        if (rawCandidates.length === 0 && previewImg && previewImg.naturalWidth > 0) {
+            try {
+                const c = document.createElement('canvas');
+                const iw = previewImg.naturalWidth || 640;
+                const ih = previewImg.naturalHeight || 360;
+                c.width = Math.min(420, iw);
+                c.height = Math.round(c.width * (ih / iw)) || 236;
+                c.getContext('2d').drawImage(previewImg, 0, 0, c.width, c.height);
+                rawCandidates.push(c.toDataURL('image/jpeg', 0.72));
+            } catch (e) {}
+        }
+
+        // 逐帧检测亮度与色彩特征，自动过滤掉亮度过低 (<12) 的全黑帧，保留最多 2 张有效画面帧
+        const validFrames = [];
+        let primaryStats = { skinRatio: 0, greenTableRatio: 0, neonStageRatio: 0, avgLuma: 120 };
+
+        for (let idx = 0; idx < rawCandidates.length; idx++) {
+            const frameUrl = rawCandidates[idx];
+            const frameStat = await new Promise((resolve) => {
+                const st = { skinRatio: 0, greenTableRatio: 0, neonStageRatio: 0, avgLuma: 120 };
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const sc = document.createElement('canvas');
+                        sc.width = 64;
+                        sc.height = 64;
+                        const sctx = sc.getContext('2d');
+                        sctx.drawImage(img, 0, 0, 64, 64);
+                        const data = sctx.getImageData(0, 0, 64, 64).data;
+                        let skinCnt = 0, greenCnt = 0, neonCnt = 0, lumaSum = 0;
+                        const totalPx = 64 * 64;
+                        for (let i = 0; i < data.length; i += 4) {
+                            const r = data[i], g = data[i + 1], b = data[i + 2];
+                            lumaSum += (0.299 * r + 0.587 * g + 0.114 * b);
+                            if (r > 95 && g > 40 && b > 20 && r > g && r > b && (r - Math.min(g, b)) > 15 && Math.abs(r - g) > 12) skinCnt++;
+                            if (g > 75 && g > r * 1.08 && g > b * 1.05) greenCnt++;
+                            if ((r > 130 && b > 130 && g < 110) || (b > 140 && r > 90 && g < 100)) neonCnt++;
+                        }
+                        st.skinRatio = skinCnt / totalPx;
+                        st.greenTableRatio = greenCnt / totalPx;
+                        st.neonStageRatio = neonCnt / totalPx;
+                        st.avgLuma = Math.round(lumaSum / totalPx);
+                    } catch (e) {}
+                    resolve(st);
+                };
+                img.onerror = () => resolve(st);
+                img.src = frameUrl;
+            });
+
+            if (frameStat.avgLuma >= 12) {
+                if (validFrames.length === 0) primaryStats = frameStat;
+                if (validFrames.length < 2) validFrames.push(frameUrl);
+            }
+        }
+
+        // 若所有候选帧都很暗但至少有一张，保留第一张兜底
+        if (validFrames.length === 0 && rawCandidates.length > 0) {
+            validFrames.push(rawCandidates[0]);
+        }
+
+        return { frames: validFrames, stats: primaryStats };
+    }
+
+    // ★ 根据视频抽帧像素特征 + 文件名/标题关键词智能生成匹配的直播间弹幕（零配置即时可用，严格遵循用户设定的 1~150 条数）
+    function buildSmartLocalVideoAiDanmaku(stats, contextText, targetCount = 25) {
+        const txt = String(contextText || '').toLowerCase();
+        let category = 'beauty_dance';
+        let sceneLabel = '高顏值才藝直播';
+
+        if (/麻将|麻將|棋牌|打牌|胡了|自摸|家庭娱乐|家庭娛樂|斗地主|鬥地主|pk/i.test(txt) || stats.greenTableRatio > 0.22) {
+            category = 'mahjong_game';
+            sceneLabel = '麻將/棋牌互動局';
+        } else if (/歌|唱|音乐|音樂|mv|dj|伴奏|听|聽|曲/i.test(txt) || stats.neonStageRatio > 0.18) {
+            category = 'music_singing';
+            sceneLabel = '音樂/唱歌才藝直播';
+        } else if (/剧|劇|电影|電影|解说|解説|名场面|名場面|反转|反轉|悬疑|懸疑/i.test(txt) || stats.avgLuma < 68) {
+            category = 'drama_cinema';
+            sceneLabel = '高能劇情/影視現場';
+        } else if (stats.skinRatio > 0.16 || /美女|穿搭|热舞|熱舞|甜妹|女神|主播/i.test(txt)) {
+            category = 'beauty_dance';
+            sceneLabel = '高顏值主播互動';
+        }
+
+        const safeCount = Math.min(150, Math.max(1, parseInt(targetCount, 10) || 25));
+        const lines = composeAuthenticLiveDanmakuBatch({
+            category,
+            contextText,
+            totalRows: safeCount
+        });
+        return { lines, sceneLabel };
+    }
+
+    // ★ 调用云端 Gemini 3.8 Flash Vision API (支持 1~150 条自动分批、长句真实口语、85%+ 海外华人男性唯一名字 + 历史黑名单去重校验)
+    async function requestCloudVisionVideoDanmaku(frames, contextText, requestedCount = 25) {
+        const { apiKey, apiUrl } = getActiveLiveAiKeyAndUrl();
+        const hostName = (inLiveHostName && inLiveHostName.value.trim()) ? inLiveHostName.value.trim() : '主播';
+        const totalNeeded = Math.min(150, Math.max(1, parseInt(requestedCount, 10) || getTargetAiDanmakuCount()));
+        const secretOn = !!(swLiveAiSecret && swLiveAiSecret.checked);
+        const secretCode = (inLiveSecretCode && inLiveSecretCode.value.trim()) || '4748';
+        const secretTheme = (inLiveSecretTheme && inLiveSecretTheme.value.trim()) || '';
+
+        // 读取最近已使用过的名字与弹幕样本传给 AI，从源头杜绝重复名字与重复话术
+        const getRecentBlacklistPrompt = (extraNames = [], extraMsgs = []) => {
+            let recentNicks = [];
+            try {
+                const rawN = JSON.parse(localStorage.getItem(USED_NICKNAMES_STORAGE_KEY) || '[]');
+                if (Array.isArray(rawN)) recentNicks = rawN.slice(-36);
+            } catch (_e) {}
+            const mergedNicks = [...new Set([...recentNicks, ...extraNames])].slice(-48);
+            const mergedMsgs = [...new Set(extraMsgs)].slice(-24);
+            let s = '';
+            if (mergedNicks.length > 0) {
+                s += `【嚴禁重複以下已用過的觀眾名字】：${mergedNicks.join('、')}。`;
+            }
+            if (mergedMsgs.length > 0) {
+                s += `【嚴禁與以下已生成的句子雷同】：${mergedMsgs.join(' | ')}。`;
+            }
+            return s;
+        };
+
+        const cleanParsedAiLines = (rawText) => {
+            const lines = splitDanmakuTextToMultiline(rawText)
+                .map(line => line.replace(/^(\d+[\.、\)\s]+|[-•*]\s*)/, '').replace(/^\*\*|\*\*$/g, '').trim())
+                .filter(line => line.length >= 3 && !/^(好的|以下是|根據畫面|這裡是|當然)/.test(line));
+            return lines;
+        };
+
+        const requestSingleChunk = async (chunkSize, chunkIdx, collectedNames, collectedMsgs) => {
+            const randSeed = Math.floor(10000 + Math.random() * 90000) + chunkIdx * 137;
+            const joinCnt = chunkSize <= 4 ? 0 : Math.max(1, Math.round(chunkSize * 0.14));
+            const cmtCnt = Math.max(1, chunkSize - joinCnt);
+            const secretRulePrompt = (secretOn && chunkIdx === 0)
+                ? `7.當前主播開啟互動暗號【${secretCode}】，主題為「${secretTheme}」，請穿插 2~3 條觀眾發送「${secretCode}」及圍繞「${secretTheme}」的自然長句。`
+                : '';
+            const blacklistNote = getRecentBlacklistPrompt(collectedNames, collectedMsgs);
+
+            const styleRules = `核心要求：1.【內容要長一點、真實自然】每條彈幕正文請寫 12~28 個字左右的完整口語長句（像海外華人老哥下班看直播隨口聊天的自然句子，不要兩三個字敷衍，也絕不准寫排比句或AI套話，絕對禁用：氛圍感拉滿、治癒系天花板、絕絕子、yyds、狠狠愛住、一整個拿捏住、太頂了、直接封神）；2.【名字必須 85% 以上為海外華人男性且100%不重名】每一條的觀眾暱稱都必須完全不同，且至少 85% 是北美/澳洲/新馬/港澳台/歐洲日韓的海外華人男性日常網名（如：溫哥華老陳、多倫多志豪、灣區Jason哥、吉隆坡阿強、悉尼老林、台北信義阿哲、紐約法拉盛強哥 等風格，但必須新創，不要照抄示例），最多 15% 女性網名；3.表情只允許從以下抖音黃臉小表情中少量挑選且絕不重複（😊 😁 😄 😂 🤣 🤦 😳 😘 🤗 🙏 👏 😭 😢 😅 😲 😡 😴 👍 👌 💪 👀 🐮 🫶 ❤️ 🌹 🎁 🎆 🍺 ☕），嚴禁🔥🎉💕💖等彩色符號；4.以「純文字長句」與「長句+單個黃臉表情」為主；5.全部繁體中文，每行一條無序號，只輸出這 ${chunkSize} 行（${cmtCnt} 條「暱稱：長句彈幕」+ ${joinCnt} 條「暱稱 來了」）。6.${blacklistNote}${secretRulePrompt}`;
+
+            const promptText = (frames && frames.length > 0)
+                ? `你是SuSu海外華人直播間的真實觀眾彈幕生成助手。觀察直播畫面截圖（主播：${hostName}，參考信息：${contextText || '日常直播'}，批次：${randSeed}），結合畫面細節生成 ${chunkSize} 條不重複的真實長句公屏內容。${styleRules}`
+                : `你是SuSu海外華人直播間的真實觀眾彈幕生成助手。根據直播間信息（主播：${hostName}，參考主題：${contextText || '日常直播'}，批次：${randSeed}），生成 ${chunkSize} 條不重複的真實長句公屏內容。${styleRules}`;
+
+            // 1. Google Gemini 3.8 Flash API Key
+            if (apiKey && (/^(AIza|AQ\.)/i.test(apiKey))) {
+                const parts = [{ text: promptText }];
+                if (frames && frames.length > 0) {
+                    frames.slice(0, 2).forEach(dataUrl => {
+                        const base64Data = String(dataUrl).split(',')[1];
+                        if (base64Data) {
+                            parts.push({ inline_data: { mime_type: 'image/jpeg', data: base64Data } });
+                        }
+                    });
+                }
+
+                const candidateConfigs = [
+                    {
+                        url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+                        generationConfig: {
+                            thinkingConfig: { thinkingLevel: 'LOW' },
+                            maxOutputTokens: 8192,
+                            temperature: 0.92
+                        }
+                    },
+                    {
+                        url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(apiKey)}`,
+                        generationConfig: {
+                            maxOutputTokens: 8192,
+                            temperature: 0.92
+                        }
+                    },
+                    {
+                        url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+                        generationConfig: {
+                            maxOutputTokens: 8192,
+                            temperature: 0.92
+                        }
+                    }
+                ];
+
+                for (const cfg of candidateConfigs) {
+                    try {
+                        const res = await fetch(cfg.url, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                contents: [{ role: 'user', parts }],
+                                generationConfig: cfg.generationConfig
+                            })
+                        });
+                        if (res.ok) {
+                            const json = await res.json();
+                            const resParts = json?.candidates?.[0]?.content?.parts || [];
+                            const outTxt = resParts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('\n') || (resParts[0]?.text || '');
+                            const parsed = cleanParsedAiLines(outTxt);
+                            if (parsed.length >= Math.min(3, chunkSize)) return parsed;
+                        }
+                    } catch (e) {}
+                }
+            }
+
+            // 2. OpenAI / DeepSeek 兼容接口
+            if (apiKey && !/^(AIza|AQ\.)/i.test(apiKey)) {
+                let endpoint = 'https://api.deepseek.com/v1/chat/completions';
+                let modelName = 'deepseek-chat';
+                let messagesPayload = [{ role: 'user', content: promptText }];
+
+                if (apiUrl && /^https?:\/\//i.test(apiUrl) && !/script\.google\.com/i.test(apiUrl)) {
+                    endpoint = apiUrl.replace(/\/+$/, '');
+                    if (!/\/chat\/completions$/i.test(endpoint)) {
+                        endpoint += (endpoint.endsWith('/v1') ? '/chat/completions' : '/v1/chat/completions');
+                    }
+                } else if (/^sk-proj-|openai/i.test(apiKey)) {
+                    endpoint = 'https://api.openai.com/v1/chat/completions';
+                    modelName = 'gpt-4o-mini';
+                    if (frames && frames.length > 0) {
+                        const contentArr = [{ type: 'text', text: promptText }];
+                        frames.slice(0, 2).forEach(u => contentArr.push({ type: 'image_url', image_url: { url: u } }));
+                        messagesPayload = [{ role: 'user', content: contentArr }];
+                    }
+                }
+
+                const res = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${apiKey}`
+                    },
+                    body: JSON.stringify({
+                        model: modelName,
+                        messages: messagesPayload,
+                        max_tokens: 4096,
+                        temperature: 0.88
+                    })
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    const outTxt = json?.choices?.[0]?.message?.content || '';
+                    const parsed = cleanParsedAiLines(outTxt);
+                    if (parsed.length >= Math.min(3, chunkSize)) return parsed;
+                }
+            }
+
+            // 3. Google Apps Script 代理 URL
+            if (apiUrl && /script\.google\.com/i.test(apiUrl)) {
+                const res = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({
+                        action: 'aiVideoDanmaku',
+                        context: contextText,
+                        count: chunkSize,
+                        frames: (frames || []).slice(0, 2)
+                    })
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (Array.isArray(json.danmaku) && json.danmaku.length >= 2) {
+                        return json.danmaku;
+                    }
+                    if (typeof json.text === 'string' && json.text.trim()) {
+                        return cleanParsedAiLines(json.text);
+                    }
+                }
+            }
+            return null;
+        };
+
+        // 支持单次最多 150 条：每批最多请求 50 条，自动串联去重收集
+        const CHUNK_MAX = 50;
+        const chunkCount = Math.ceil(totalNeeded / CHUNK_MAX);
+        const aggregatedLines = [];
+        const seenNames = [];
+        const seenMsgs = [];
+
+        for (let c = 0; c < chunkCount; c++) {
+            const remain = totalNeeded - aggregatedLines.length;
+            if (remain <= 0) break;
+            const askCount = Math.min(CHUNK_MAX, remain + 4);
+            const chunkLines = await requestSingleChunk(askCount, c, seenNames, seenMsgs);
+            if (!chunkLines || chunkLines.length === 0) break;
+            chunkLines.forEach(line => {
+                aggregatedLines.push(line);
+                const cIdx = line.indexOf('：') !== -1 ? line.indexOf('：') : line.indexOf(':');
+                if (cIdx > 0) {
+                    seenNames.push(line.slice(0, cIdx).trim());
+                    seenMsgs.push(line.slice(cIdx + 1).trim());
+                }
+            });
+        }
+
+        return aggregatedLines.length > 0 ? aggregatedLines : null;
+    }
+
+    // ★ 核心主入口：支持默认 25 条 / 手动 1~150 条长句生成；普通模式执行 30s 冷却与每日 40 次保护，开启私密无限制开关后 0 冷却无上限！
+    async function autoMatchLiveDanmakuByVideoAI(isManualClick = true, preFrames = null, targetScope = 'all') {
+        const targetCount = syncAiDanmakuCountInputs(getTargetAiDanmakuCount(), false);
+
+        // 1) 冷却检查（若已输入私密密码开启 isAiUnlimitedUnlocked，则直接跳过所有冷却限制！）
+        if (!isAiUnlimitedUnlocked) {
+            const sinceLastSec = Math.floor((Date.now() - lastAiCallTimestamp) / 1000);
+            if (lastAiCallTimestamp > 0 && sinceLastSec < TEAM_AI_COOLDOWN_SEC) {
+                const waitSec = TEAM_AI_COOLDOWN_SEC - sinceLastSec;
+                syncAllAiButtonsCooldownUI();
+                if (isManualClick) {
+                    window.showToast(`⏳ 每次使用 AI 間隔不能低於 ${TEAM_AI_COOLDOWN_SEC} 秒，請等待 ${waitSec} 秒後再試`);
+                }
+                return;
+            }
+        }
+
+        if (isManualClick && targetScope === 'live') {
+            if (renderTarget && renderTarget.classList.contains('mode-mobile-port') && !renderTarget.classList.contains('dy-live-open')) {
+                enterLayaLiveRoom();
+            }
+        }
+
+        if (txtLiveAiStatus) txtLiveAiStatus.textContent = `🔍 Gemini 3.8 Flash 正在識別畫面並生成 ${targetCount} 條長句彈幕...`;
+        if (txtDmStudioAiStatus) txtDmStudioAiStatus.textContent = `🔍 AI 正在識別畫面生成 ${targetCount} 條彈幕話術...`;
+        allAiDanmakuButtons.forEach(({ el }) => {
+            if (!el) return;
+            el.disabled = true;
+            el.style.opacity = '0.82';
+            el.textContent = `🔍 AI 生成 ${targetCount} 條中...`;
+        });
+
+        try {
+            const { frames, stats } = await extractCurrentVideoFramesAndStats(preFrames);
+            const rawDesc = document.getElementById('in-dy-desc')?.value || '';
+            const rawTags = document.getElementById('in-dy-tags')?.value || '';
+            const rawTitle = document.getElementById('in-m-main-title')?.value || document.getElementById('in-title')?.value || '';
+            const fileName = window.__lastUploadedMediaName || '';
+            const contextText = [fileName, rawDesc, rawTags, rawTitle].filter(Boolean).join(' ');
+
+            const cacheSig = `${fileName}|${contextText}|${targetCount}|${stats.avgLuma}|${stats.skinRatio.toFixed(2)}`;
+            let matchedLines = null;
+            let sceneLabel = 'Gemini 3.8 Flash 視覺大模型';
+
+            startAiButtonCooldown(Date.now());
+
+            if (!isAiUnlimitedUnlocked && !isManualClick && videoAiResultCache.has(cacheSig)) {
+                matchedLines = videoAiResultCache.get(cacheSig);
+                sceneLabel = 'Flash 緩存秒配 (0消耗)';
+            } else {
+                const quota = getDailyAiQuotaState();
+                const passOk = verifyTeamAiPasscode(isManualClick);
+                if (passOk && (isAiUnlimitedUnlocked || quota.remain > 0)) {
+                    try {
+                        matchedLines = await requestCloudVisionVideoDanmaku(frames, contextText, targetCount);
+                        if (matchedLines && matchedLines.length >= Math.min(3, targetCount)) {
+                            consumeOneDailyAiQuota();
+                            videoAiResultCache.set(cacheSig, matchedLines);
+                        }
+                    } catch (err) {
+                        matchedLines = null;
+                    }
+                } else if (isManualClick && !isAiUnlimitedUnlocked && quota.remain <= 0) {
+                    window.showToast(`⚠️ 今日雲端 AI 額度 (${TEAM_AI_DAILY_LIMIT}次) 已用完，已自動切換為本地長句智能匹配`);
+                }
+            }
+
+            if (!matchedLines || matchedLines.length === 0) {
+                const localRes = buildSmartLocalVideoAiDanmaku(stats, contextText, targetCount);
+                matchedLines = localRes.lines;
+                sceneLabel = localRes.sceneLabel;
+            } else {
+                matchedLines = composeAuthenticLiveDanmakuBatch({
+                    rawCandidateLines: matchedLines,
+                    category: 'general',
+                    contextText,
+                    totalRows: targetCount
+                });
+            }
+
+            // A) 填充直播间公屏滚动弹幕列表
+            if (inLiveDanmakuList && matchedLines.length > 0) {
+                markFieldUserModified('in-live-danmaku-list');
+                inLiveDanmakuList.value = matchedLines.join('\n');
+                inLiveDanmakuList.style.borderColor = '#10b981';
+                inLiveDanmakuList.style.boxShadow = '0 0 0 2px rgba(16, 185, 129, 0.35)';
+                setTimeout(() => {
+                    if (inLiveDanmakuList) {
+                        inLiveDanmakuList.style.borderColor = '#2b3142';
+                        inLiveDanmakuList.style.boxShadow = 'none';
+                    }
+                }, 1200);
+            }
+            liveChatCursor = 0;
+            renderLiveChatBubbles(false);
+            restartLiveChatRollTimer();
+
+            // B) 提取纯弹幕话术，同步到全模式飘屏弹幕工坊 (DanmakuEngine) 与批量弹幕输入框
+            const pureDanmakuMsgs = matchedLines
+                .filter(line => !/(\s|^|：|:)(來了|来了|進入直播間|进入直播间)[！!~～]*$/.test(String(line).trim()))
+                .map(line => {
+                    const cIdx = line.indexOf('：') !== -1 ? line.indexOf('：') : line.indexOf(':');
+                    return cIdx > 0 ? line.slice(cIdx + 1).trim() : line.trim();
+                })
+                .filter(Boolean);
+
+            const batchDmTextarea = document.getElementById('in-batch-danmaku');
+            if (batchDmTextarea && pureDanmakuMsgs.length > 0) {
+                batchDmTextarea.value = pureDanmakuMsgs.join('\n');
+            }
+
+            if (window.DanmakuEngine && Array.isArray(window.DanmakuEngine.list) && pureDanmakuMsgs.length > 0) {
+                const topLanes = [10, 14, 18, 22, 26, 30];
+                const colors = ['#ffffff', '#ffeaa7', '#81ecec', '#ffffff', '#fab1a0', '#ffffff'];
+                const maxEngineTracks = Math.min(150, Math.max(1, parseInt(targetCount, 10) || 25), pureDanmakuMsgs.length);
+                window.DanmakuEngine.list = pureDanmakuMsgs.slice(0, maxEngineTracks).map((pureMsg, idx) => ({
+                    id: 'ai_dm_' + Date.now() + '_' + idx,
+                    text: pureMsg,
+                    top: topLanes[idx % topLanes.length],
+                    left: (10 + idx * 14) % 76,
+                    color: colors[idx % colors.length],
+                    size: parseInt(document.getElementById('in-danmaku-size')?.value, 10) || 14,
+                    speed: 10 + (idx % 5),
+                    visible: true
+                }));
+                if (targetScope === 'studio' || targetScope === 'web') {
+                    const swDmEl = document.getElementById('sw-danmaku');
+                    if (swDmEl && !swDmEl.checked) {
+                        swDmEl.checked = true;
+                        swDmEl.dispatchEvent(new Event('change'));
+                    }
+                }
+                if (typeof window.DanmakuEngine.renderTrackList === 'function') {
+                    window.DanmakuEngine.renderTrackList();
+                }
+                if (typeof window.DanmakuEngine.refresh === 'function') {
+                    window.DanmakuEngine.refresh();
+                }
+            }
+
+            // C) 同步更新电脑网页端与全屏横屏底部弹幕占位话术
+            if (pureDanmakuMsgs.length > 0) {
+                const firstHotDm = pureDanmakuMsgs[0];
+                const inWebDm = document.getElementById('in-dm-placeholder');
+                const dispWebDm = document.getElementById('disp-dm-placeholder');
+                if (inWebDm && (targetScope === 'web' || targetScope === 'studio')) {
+                    inWebDm.value = firstHotDm;
+                    if (dispWebDm) dispWebDm.textContent = firstHotDm;
+                }
+            }
+
+            if (typeof window.triggerSaveStorage === 'function') window.triggerSaveStorage();
+            updateLiveAiQuotaStatusText(`✅ AI 已生成 ${matchedLines.length} 條 (${sceneLabel})`);
+            const mediaKindLabel = (window.PlayerEngine && window.PlayerEngine.isVideoMode === false) ? '圖片' : '視頻';
+            if (isManualClick) {
+                const cdSuffix = isAiUnlimitedUnlocked ? '🔓無限制秒發' : '冷卻 30 秒';
+                window.showToast(`🤖 AI 已識別${mediaKindLabel}並生成 ${matchedLines.length} 條長句彈幕（85%+海外華人男粉不重名 · ${cdSuffix}）`);
+            }
+        } finally {
+            syncAllAiButtonsCooldownUI();
+        }
+    }
+    window.autoMatchLiveDanmakuByVideoAI = autoMatchLiveDanmakuByVideoAI;
+
+    window.onVideoUploadedForLiveAi = function (fileName, aiFrames) {
+        const allowLiveAuto = !swLiveAutoAiDm || swLiveAutoAiDm.checked;
+        const allowStudioAuto = !swDmStudioAutoAi || swDmStudioAutoAi.checked;
+        if (!allowLiveAuto && !allowStudioAuto) return;
+        if (!isAiUnlimitedUnlocked) {
+            const sinceLastSec = Math.floor((Date.now() - lastAiCallTimestamp) / 1000);
+            if (lastAiCallTimestamp > 0 && sinceLastSec < TEAM_AI_COOLDOWN_SEC) {
+                syncAllAiButtonsCooldownUI();
+                return;
+            }
+        }
+        autoMatchLiveDanmakuByVideoAI(false, aiFrames, 'all');
+        const mediaKindLabel = (window.PlayerEngine && window.PlayerEngine.isVideoMode === false) ? '圖片' : '視頻';
+        window.showToast(`🤖 AI 已根據新上傳${mediaKindLabel}自動識別並填充彈幕話術`);
+    };
+
+    // ★ 短视频评论区抽屉专属 AI 异步名字与评论换新（调用 Gemini 接口生成 85%+ 海外华人男性唯一名字并做历史去重校验，不锁按钮不扣配额）
+    let __lastCmtDrawerAiTs = 0;
+    window.refreshCommentDrawerWithGeminiAI = async function (engine, updateTexts = false, topicHint = '') {
+        try {
+            if (!engine || !Array.isArray(engine.list) || engine.list.length === 0) return;
+            if (!isAiUnlimitedUnlocked && (Date.now() - __lastCmtDrawerAiTs) < 12000) return;
+            const { apiKey } = getActiveLiveAiKeyAndUrl();
+            if (!apiKey || !/^(AIza|AQ\.)/i.test(apiKey)) return;
+            __lastCmtDrawerAiTs = Date.now();
+
+            let totalUsersNeeded = 0;
+            engine.list.forEach(it => {
+                if (!it.userEditedNick) totalUsersNeeded++;
+                if (Array.isArray(it.replies)) {
+                    it.replies.forEach(r => { if (!r.isAuthor && !r.userEditedNick) totalUsersNeeded++; });
+                }
+            });
+            if (totalUsersNeeded <= 0) return;
+
+            let recentUsed = [];
+            try {
+                const arr = JSON.parse(localStorage.getItem(USED_NICKNAMES_STORAGE_KEY) || '[]');
+                if (Array.isArray(arr)) recentUsed = arr.slice(-40);
+            } catch (_e) {}
+
+            const seed = Math.floor(10000 + Math.random() * 90000);
+            const ctxTopic = topicHint || document.getElementById('in-dy-desc')?.value || '熱門短視頻';
+            const prompt = updateTexts
+                ? `請為短視頻評論區（主題：${ctxTopic}，批次：${seed}）生成 ${totalUsersNeeded} 條「暱稱：評論內容」。要求：1.暱稱必須 85% 以上是海外華人男性日常網名（涵蓋溫哥華/多倫多/洛杉磯/灣區/紐約/悉尼/墨爾本/吉隆坡/新加坡/台北/香港男性用戶），最多15%女性網名，且每個名字完全不同，嚴禁與以下已用名字重複：${recentUsed.join('、')}；2.評論內容自然口語 14~28 字，繁體中文，無序號，每行一條。`
+                : `請生成 ${totalUsersNeeded + 4} 個完全不重複的海外華人社交帳號繁體暱稱（批次：${seed}）。要求：至少 85% 必須是海外華人男性用戶網名（北美/澳洲/新馬/港澳台/歐洲日韓華人男性風格），最多 15% 女性網名；每行一個名字無序號；嚴禁與以下已用名字重複：${recentUsed.join('、')}。`;
+
+            const cmtModelsToTry = [
+                { id: 'gemini-3.8-flash', genCfg: { thinkingConfig: { thinkingLevel: 'LOW' }, maxOutputTokens: 4096, temperature: 0.95 } },
+                { id: 'gemini-flash-latest', genCfg: { maxOutputTokens: 4096, temperature: 0.95 } },
+                { id: 'gemini-2.5-flash', genCfg: { maxOutputTokens: 4096, temperature: 0.95 } }
+            ];
+            let outTxt = '';
+            for (const mSpec of cmtModelsToTry) {
+                try {
+                    const url = `https://generativelanguage.googleapis.com/v1beta/models/${mSpec.id}:generateContent?key=${encodeURIComponent(apiKey)}`;
+                    const res = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                            generationConfig: mSpec.genCfg
+                        })
+                    });
+                    if (res.ok) {
+                        const json = await res.json();
+                        const parts = json?.candidates?.[0]?.content?.parts || [];
+                        outTxt = parts.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('\n');
+                        if (outTxt.trim()) break;
+                    }
+                } catch (_err) {}
+            }
+            if (!outTxt.trim()) return;
+
+            const rawRows = outTxt.split(/\r?\n/).map(s => s.replace(/^(\d+[\.、\)\s]+|[-•*]\s*)/, '').trim()).filter(Boolean);
+            if (rawRows.length < 2) return;
+
+            const batchNames = new Set();
+            let cursor = 0;
+            const totalSlots = totalUsersNeeded;
+            const maleTarget = Math.ceil(totalSlots * 0.85);
+            let assignedIdx = 0;
+
+            engine.list.forEach((it) => {
+                const oldMain = it.user;
+                if (!it.userEditedNick) {
+                    const rowStr = rawRows[cursor++ % rawRows.length] || '';
+                    const cIdx = rowStr.indexOf('：') !== -1 ? rowStr.indexOf('：') : rowStr.indexOf(':');
+                    const rawN = cIdx > 0 ? rowStr.slice(0, cIdx).trim() : rowStr;
+                    const rawC = cIdx > 0 ? rowStr.slice(cIdx + 1).trim() : '';
+                    const wantMale = (assignedIdx++ < maleTarget);
+                    it.user = validateOrReplaceAiNickname(rawN, batchNames, wantMale);
+                    if (updateTexts && rawC.length >= 6 && !BANNED_AI_CLICHE_REGEX.test(rawC) && !isDanmakuTextAlreadyUsed(rawC)) {
+                        const stageC = typeof window.toStageTrad === 'function' ? window.toStageTrad(rawC) : rawC;
+                        recordDanmakuTextAsUsed(stageC);
+                        it.text = stageC;
+                    }
+                }
+                if (Array.isArray(it.replies)) {
+                    it.replies.forEach(rep => {
+                        if (!rep.isAuthor && !rep.userEditedNick) {
+                            const rowStr = rawRows[cursor++ % rawRows.length] || '';
+                            const cIdx = rowStr.indexOf('：') !== -1 ? rowStr.indexOf('：') : rowStr.indexOf(':');
+                            const rawN = cIdx > 0 ? rowStr.slice(0, cIdx).trim() : rowStr;
+                            const wantMale = (assignedIdx++ < maleTarget);
+                            rep.user = validateOrReplaceAiNickname(rawN, batchNames, wantMale);
+                            if (rep.replyToUser && rep.replyToUser === oldMain) {
+                                rep.replyToUser = it.user;
+                            }
+                        }
+                    });
+                }
+            });
+            engine.renderStage();
+            engine.renderEditor();
+        } catch (_err) {}
+    };
+
+    if (btnLiveAiMatchDm) {
+        btnLiveAiMatchDm.addEventListener('click', () => {
+            autoMatchLiveDanmakuByVideoAI(true, null, 'live');
+        });
+    }
+    if (btnDmStudioAiGen) {
+        btnDmStudioAiGen.addEventListener('click', () => {
+            autoMatchLiveDanmakuByVideoAI(true, null, 'studio');
+        });
+    }
+    if (btnWebAiDm) {
+        btnWebAiDm.addEventListener('click', () => {
+            autoMatchLiveDanmakuByVideoAI(true, null, 'web');
+        });
+    }
+    if (swLiveRainbowNick) {
+        swLiveRainbowNick.addEventListener('change', () => renderLiveChatBubbles(false));
+    }
+    if (swLiveDmRowHeart) {
+        swLiveDmRowHeart.addEventListener('change', () => renderLiveChatBubbles(false));
+    }
+
     function applyLiveDmColor(hex) {
-        const c = (hex || '#f472b6').trim();
+        const c = (hex || '#ffffff').trim();
         if (inLiveDmColor && inLiveDmColor.value.toLowerCase() !== c.toLowerCase() && /^#[0-9a-fA-F]{6}$/.test(c)) {
             inLiveDmColor.value = c;
         }
@@ -9347,9 +17746,6 @@ window.switchRightTab = function (mode) {
             inLiveDmColorHex.value = c;
         }
         renderLiveChatBubbles(false);
-        document.querySelectorAll('.live-fly-dm-item').forEach(el => {
-            el.style.color = c;
-        });
     }
     if (inLiveDmColor) {
         inLiveDmColor.addEventListener('input', (e) => applyLiveDmColor(e.target.value));
@@ -9391,13 +17787,149 @@ window.switchRightTab = function (mode) {
     if (inLiveDmSpeed) {
         inLiveDmSpeed.addEventListener('input', () => {
             const v = getLiveDmSpeedVal();
-            const desc = v <= 3 ? '慢速' : (v <= 7 ? '标准' : '极速');
-            if (txtLiveDmSpeed) txtLiveDmSpeed.textContent = `${v} (${desc})`;
+            if (txtLiveDmSpeed) txtLiveDmSpeed.textContent = formatLiveDmSpeedLabel(v);
+            if (txtLiveCanvasSpd) txtLiveCanvasSpd.textContent = v === 0 ? '⏸️靜止' : `⚡${v}檔`;
+            if (v === 0) {
+                if (swLiveAutoRollDm) swLiveAutoRollDm.checked = false;
+            } else {
+                if (swLiveAutoRollDm && !swLiveAutoRollDm.checked) swLiveAutoRollDm.checked = true;
+                renderLiveChatBubbles(true);
+            }
             restartLiveChatRollTimer();
         });
     }
 
-    // 直播间内部交互：顶部关注按钮、底部发送弹幕、最底部 4 个图标
+    // ★ 直播间全元素显隐开关系统（支持顶部总控「全部显示 / 全部关闭」与下方各模块旁的单独「显示」开关双向同步）
+    const LIVE_VIS_TARGETS = {
+        'host-info': ['#live-host-avatar-wrap', '#live-host-name-row'],
+        'host-likes': ['#live-host-id-row'],
+        'follow-btn': ['#live-btn-follow'],
+        'aud-avatars': ['#live-aud-avatars'],
+        'top-viewers': ['#live-viewer-pill-top'],
+        'exit-btn': ['#live-btn-exit-top'],
+        'live-pill': ['#live-left-live-pill'],
+        'brand-pill': ['#live-laya-brand-pill'],
+        'square-pill': ['#live-sub-square-pill'],
+        'sys-notice': ['#live-sys-notice'],
+        'welcome-bar': ['#live-room-welcome'],
+        'gift-banner': ['#live-gift-combo-slot', '#live-gift-combo-banner'],
+        'chat-list': ['#live-chat-list'],
+        'join-ticker': ['#live-join-ticker-row'],
+        'float-hearts': ['#live-floating-hearts'],
+        'bottom-input': ['.live-input-row'],
+        'bottom-icons': ['.live-bottom-bar']
+    };
+    const liveVisStateMap = {};
+    Object.keys(LIVE_VIS_TARGETS).forEach(k => { liveVisStateMap[k] = true; });
+    try {
+        const savedVis = JSON.parse(localStorage.getItem('LAYA_LIVE_VIS_MAP_V1') || '{}');
+        if (savedVis && typeof savedVis === 'object') {
+            Object.keys(LIVE_VIS_TARGETS).forEach(k => {
+                if (typeof savedVis[k] === 'boolean') liveVisStateMap[k] = savedVis[k];
+            });
+        }
+    } catch (e) {}
+
+    function setLiveElementVisibility(visKey, isVisible, saveToStorage = true) {
+        if (!LIVE_VIS_TARGETS[visKey]) return;
+        const flag = !!isVisible;
+        liveVisStateMap[visKey] = flag;
+
+        // 1) 同步所有同名的 [data-live-vis] 复选框（包含顶部总控矩阵与每个设置项旁边的独立开关）
+        document.querySelectorAll(`input[type="checkbox"][data-live-vis="${visKey}"]`).forEach(cb => {
+            if (cb.checked !== flag) cb.checked = flag;
+        });
+
+        // 2) 同步原有的欢迎语与系统提示语复选框
+        if (visKey === 'welcome-bar' && swLiveShowWelcome && swLiveShowWelcome.checked !== flag) {
+            swLiveShowWelcome.checked = flag;
+        }
+        if (visKey === 'sys-notice' && swLiveShowNotice && swLiveShowNotice.checked !== flag) {
+            swLiveShowNotice.checked = flag;
+        }
+
+        // 3) 控制直播间对应 DOM 节点显隐
+        const root = liveOverlayEl || document;
+        LIVE_VIS_TARGETS[visKey].forEach(sel => {
+            root.querySelectorAll(sel).forEach(el => {
+                el.style.display = flag ? '' : 'none';
+                el.dataset.liveHidden = flag ? 'false' : 'true';
+            });
+        });
+
+        // 若主播头像与本场点赞都关闭了，则自动隐藏左上角主播胶囊背景框；只要有一个开启则显示
+        const hostPillEl = root.querySelector('.live-host-pill');
+        if (hostPillEl) {
+            const anyHostPartOn = liveVisStateMap['host-info'] || liveVisStateMap['host-likes'] || liveVisStateMap['follow-btn'];
+            hostPillEl.style.display = anyHostPartOn ? '' : 'none';
+        }
+        const hostMetaEl = root.querySelector('.live-host-meta');
+        if (hostMetaEl) {
+            hostMetaEl.style.display = (liveVisStateMap['host-info'] || liveVisStateMap['host-likes']) ? '' : 'none';
+        }
+
+        if (visKey === 'float-hearts') {
+            if (!flag) {
+                if (liveHeartTimer) { clearInterval(liveHeartTimer); liveHeartTimer = null; }
+                if (liveFloatingHearts) liveFloatingHearts.innerHTML = '';
+            } else if (isLiveRoomOpenNow()) {
+                restartLiveHeartTimer();
+            }
+        }
+
+        if (saveToStorage && !window.__isRestoringStorage) {
+            try {
+                localStorage.setItem('LAYA_LIVE_VIS_MAP_V1', JSON.stringify(liveVisStateMap));
+            } catch (e) {}
+            if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+        }
+    }
+
+    function applyAllLiveElementVisibility() {
+        Object.keys(LIVE_VIS_TARGETS).forEach(k => {
+            setLiveElementVisibility(k, liveVisStateMap[k], false);
+        });
+    }
+
+    document.querySelectorAll('input[type="checkbox"][data-live-vis]').forEach(cb => {
+        cb.addEventListener('change', () => {
+            const k = cb.getAttribute('data-live-vis');
+            setLiveElementVisibility(k, cb.checked, true);
+        });
+    });
+
+    if (swLiveShowWelcome) {
+        swLiveShowWelcome.addEventListener('change', () => {
+            setLiveElementVisibility('welcome-bar', swLiveShowWelcome.checked, true);
+        });
+    }
+    if (swLiveShowNotice) {
+        swLiveShowNotice.addEventListener('change', () => {
+            setLiveElementVisibility('sys-notice', swLiveShowNotice.checked, true);
+        });
+    }
+
+    const btnLiveVisAllOn = document.getElementById('btn-live-vis-all-on');
+    const btnLiveVisAllOff = document.getElementById('btn-live-vis-all-off');
+    if (btnLiveVisAllOn) {
+        btnLiveVisAllOn.addEventListener('click', () => {
+            Object.keys(LIVE_VIS_TARGETS).forEach(k => setLiveElementVisibility(k, true, false));
+            try { localStorage.setItem('LAYA_LIVE_VIS_MAP_V1', JSON.stringify(liveVisStateMap)); } catch (e) {}
+            if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            window.showToast('✅ 已開啟直播間全部元素顯示');
+        });
+    }
+    if (btnLiveVisAllOff) {
+        btnLiveVisAllOff.addEventListener('click', () => {
+            Object.keys(LIVE_VIS_TARGETS).forEach(k => setLiveElementVisibility(k, false, false));
+            try { localStorage.setItem('LAYA_LIVE_VIS_MAP_V1', JSON.stringify(liveVisStateMap)); } catch (e) {}
+            if (typeof triggerSaveStorage === 'function') triggerSaveStorage();
+            window.showToast('🚫 已關閉直播間全部元素（純淨畫面模式）');
+        });
+    }
+    setTimeout(applyAllLiveElementVisibility, 60);
+
+    // 直播间内部交互：顶部关注按钮、底部发送弹幕、最底部 4 个圆形图标
     if (liveBtnFollow) {
         liveBtnFollow.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -9407,7 +17939,7 @@ window.switchRightTab = function (mode) {
                 liveBtnFollow.textContent = isSimp ? '已关注' : '已關注';
                 window.showToast('💗 已關注主播');
             } else {
-                liveBtnFollow.textContent = isSimp ? '+ 关注' : '+ 關注';
+                liveBtnFollow.textContent = isSimp ? '关注' : '關注';
                 applyLiveFollowColor(inLiveFollowColor ? inLiveFollowColor.value : '#f43f5e');
             }
         });
@@ -9415,20 +17947,31 @@ window.switchRightTab = function (mode) {
 
     function sendUserLiveChat() {
         if (!liveChatInput) return;
-        const txt = (liveChatInput.value || '').trim();
-        if (!txt) {
+        const rawTxt = (liveChatInput.value || '').trim();
+        if (!rawTxt) {
             window.showToast('💬 請先輸入要發送的彈幕內容');
             return;
         }
+        const txt = sanitizeDanmakuAllowedEmojisOnly(rawTxt, false) || rawTxt;
+        const secretOn = !!(swLiveAiSecret && swLiveAiSecret.checked);
+        const secretCode = (inLiveSecretCode && inLiveSecretCode.value.trim()) || '4748';
+        if (secretOn && txt.includes(secretCode)) {
+            liveChatInput.value = '';
+            triggerSecretThemeDanmakuGeneration(true);
+            spawnSingleLiveHeart();
+            return;
+        }
         if (inLiveDanmakuList) {
+            markFieldUserModified('in-live-danmaku-list');
             const cur = inLiveDanmakuList.value.trim();
-            inLiveDanmakuList.value = cur ? `${txt}, ${cur}` : txt;
+            const fmtLine = (txt.includes('：') || txt.includes(':')) ? txt : `小羊：${txt}`;
+            inLiveDanmakuList.value = cur ? `${fmtLine}\n${cur}` : fmtLine;
         }
         liveChatCursor = 0;
         renderLiveChatBubbles(false);
-        initLiveFlyDanmakuParticles();
         liveChatInput.value = '';
         spawnSingleLiveHeart();
+        triggerSaveStorage();
         window.showToast(`🚀 已發送直播彈幕：${txt}`);
     }
     if (liveBtnSend) {
@@ -9451,18 +17994,19 @@ window.switchRightTab = function (mode) {
             e.stopPropagation();
             liveDmVisible = !liveDmVisible;
             liveBotBtnDm.classList.toggle('active', liveDmVisible);
-            if (liveFloatingDmStage) liveFloatingDmStage.style.opacity = liveDmVisible ? '1' : '0';
             if (liveChatList) liveChatList.style.opacity = liveDmVisible ? '1' : '0';
-            window.showToast(liveDmVisible ? '💬 已開啟直播彈幕顯示' : '🙈 已隱藏直播彈幕顯示');
+            if (liveJoinTickerRow) liveJoinTickerRow.style.opacity = liveDmVisible ? '1' : '0';
+            window.showToast(liveDmVisible ? '💬 已開啟直播公屏顯示' : '🙈 已隱藏直播公屏顯示');
         });
     }
     if (liveBotBtnGift) {
         liveBotBtnGift.addEventListener('click', (e) => {
             e.stopPropagation();
+            cycleNextGiftBannerWithSlide(true);
             for (let i = 0; i < 4; i++) {
                 setTimeout(spawnSingleLiveHeart, i * 110);
             }
-            window.showToast('🎁 已送出 Laya 浪漫星河禮物！');
+            window.showToast('🎁 已彈出下一條 SuSu 禮物進場提示！');
         });
     }
     if (liveBotBtnShare) {
@@ -9471,69 +18015,2658 @@ window.switchRightTab = function (mode) {
             window.showToast('↗️ 已分享當前直播間');
         });
     }
+    let isLiveBotLiked = false;
     if (liveBotBtnLike) {
         liveBotBtnLike.addEventListener('click', (e) => {
             e.stopPropagation();
+            isLiveBotLiked = true;
+            liveBotBtnLike.classList.add('liked');
+            const svgEl = document.getElementById('live-bot-svg-like') || liveBotBtnLike.querySelector('svg');
+            if (svgEl) {
+                svgEl.setAttribute('fill', '#fe2c55');
+            }
+            liveBotBtnLike.classList.remove('like-bounce-anim');
+            void liveBotBtnLike.offsetWidth;
+            liveBotBtnLike.classList.add('like-bounce-anim');
             for (let i = 0; i < 5; i++) {
                 setTimeout(spawnSingleLiveHeart, i * 90);
             }
         });
+        liveBotBtnLike.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            isLiveBotLiked = false;
+            liveBotBtnLike.classList.remove('liked', 'like-bounce-anim');
+            const svgEl = document.getElementById('live-bot-svg-like') || liveBotBtnLike.querySelector('svg');
+            if (svgEl) {
+                svgEl.setAttribute('fill', '#ffffff');
+            }
+        });
     }
 
-    // ★ 录屏导出 MP4 (30fps) 专用的直播间动态飘屏弹幕与右侧飘心绘制器
-    window.__drawLiveRoomDynamicCanvas = function (ctx, outW, outH, scaleRatioX, scaleRatioY, elapsedSec, fontStack) {
-        if (!ctx) return;
-        const speedLv = getLiveDmSpeedVal();
-        const dmColor = getLiveDmColor();
-        const allTexts = parseLiveDanmakuTexts();
+    // ★ 录屏导出 MP4 (30fps/60fps) 专用的直播间右侧动态小表情与彩心离屏精灵缓存（1:1 还原编辑器 24px 精致贴边微光晕，且消除主画布每帧高斯模糊开销）
+    const EXPORT_HEART_COLORS = ['#ff5e97', '#a855f7', '#f43f5e', '#ec4899'];
+    const liveCheerSpriteCache = new Map();
+    const liveGiftIconSpriteCache = new Map();
+    let liveGiftPillBgCache = { key: '', canvas: null, pad: 0 };
 
-        // 1. 绘制中间横向飘过的直播弹幕
-        if (liveDmVisible && allTexts.length > 0) {
-            ctx.save();
-            const fontPx = Math.round(12.5 * scaleRatioX);
-            ctx.font = `800 ${fontPx}px ${fontStack}`;
-            ctx.textBaseline = 'top';
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-            ctx.shadowBlur = 4 * scaleRatioX;
-            ctx.fillStyle = dmColor;
-
-            const count = Math.min(4, allTexts.length);
-            const pxPerSec = (28 + speedLv * 14) * scaleRatioX;
-            const cycleW = outW * 1.35;
-
-            for (let i = 0; i < count; i++) {
-                const txt = allTexts[i % allTexts.length];
-                const startX = outW * (0.25 + (i * 0.28) % 0.75);
-                const rawX = startX - elapsedSec * pxPerSec;
-                const wrappedX = ((rawX % cycleW) + cycleW) % cycleW - outW * 0.18;
-                const laneY = (140 + (i % 4) * 38) * scaleRatioY;
-                ctx.fillText(txt, wrappedX, laneY);
+    // 对 48×48 放大至 1080p 的离屏小图标精灵执行一次性 3×3 边缘微锐化补偿，消除位图放大软边（仅在首次建缓存时运行一次，0 帧耗）
+    function applySubtleSpriteSharpness(cx, w, h, strength = 0.24) {
+        if (!cx || w < 6 || h < 6) return;
+        try {
+            const imgData = cx.getImageData(0, 0, w, h);
+            const src = new Uint8ClampedArray(imgData.data);
+            const dst = imgData.data;
+            const kCenter = 1 + 4 * strength;
+            const kSide = -strength;
+            for (let y = 1; y < h - 1; y++) {
+                for (let x = 1; x < w - 1; x++) {
+                    const idx = (y * w + x) * 4;
+                    if (src[idx + 3] < 24) continue;
+                    const up = ((y - 1) * w + x) * 4;
+                    const dn = ((y + 1) * w + x) * 4;
+                    const lf = (y * w + (x - 1)) * 4;
+                    const rt = (y * w + (x + 1)) * 4;
+                    for (let c = 0; c < 3; c++) {
+                        const v = src[idx + c] * kCenter + (src[up + c] + src[dn + c] + src[lf + c] + src[rt + c]) * kSide;
+                        dst[idx + c] = v < 0 ? 0 : (v > 255 ? 255 : v);
+                    }
+                }
             }
+            cx.putImageData(imgData, 0, 0);
+        } catch (_e) {}
+    }
+
+    function getCachedCheerParticleSprite(tokenKey, isHeart, heartCol, baseSizePx, scaleRatioX, scaleRatioY) {
+        const cacheKey = `v6_${tokenKey}_${isHeart ? heartCol : 'em'}_${baseSizePx}_${Math.round(scaleRatioX * 10)}`;
+        if (liveCheerSpriteCache.has(cacheKey)) {
+            return liveCheerSpriteCache.get(cacheKey);
+        }
+        const pad = Math.ceil(12 * scaleRatioX);
+        const boxW = Math.ceil(baseSizePx + pad * 2);
+        const boxH = Math.ceil(baseSizePx + pad * 2);
+        const c = document.createElement('canvas');
+        c.width = boxW;
+        c.height = boxH;
+        const cx = c.getContext('2d');
+        const midX = boxW * 0.5;
+        const midY = boxH * 0.5;
+
+        // 1) 底层紧致微柔光晕（与 CSS .live-heart-particle::before 1:1 对齐，清爽通透无脏边）
+        cx.save();
+        const auraR = baseSizePx * 0.54;
+        const auraGrad = cx.createRadialGradient(midX, midY, baseSizePx * 0.05, midX, midY, auraR);
+        if (isHeart && heartCol === '#a855f7') {
+            auraGrad.addColorStop(0, 'rgba(216, 180, 254, 0.18)');
+            auraGrad.addColorStop(0.50, 'rgba(168, 85, 247, 0.08)');
+            auraGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+        } else if (isHeart) {
+            auraGrad.addColorStop(0, 'rgba(255, 110, 165, 0.18)');
+            auraGrad.addColorStop(0.50, 'rgba(244, 63, 94, 0.08)');
+            auraGrad.addColorStop(1, 'rgba(244, 63, 94, 0)');
+        } else {
+            auraGrad.addColorStop(0, 'rgba(255, 214, 102, 0.16)');
+            auraGrad.addColorStop(0.50, 'rgba(244, 114, 182, 0.08)');
+            auraGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+        }
+        cx.fillStyle = auraGrad;
+        cx.beginPath();
+        cx.arc(midX, midY, auraR, 0, Math.PI * 2);
+        cx.fill();
+        cx.restore();
+
+        let shouldCache = true;
+        if (isHeart) {
+            const drawHeartPath = () => {
+                cx.beginPath();
+                cx.moveTo(0, 8.8);
+                cx.bezierCurveTo(-6.4, 3.2, -9.6, 0.3, -9.6, -3.45);
+                cx.bezierCurveTo(-9.6, -6.35, -7.35, -8.6, -4.45, -8.6);
+                cx.bezierCurveTo(-2.83, -8.6, -1.27, -7.84, 0, -6.62);
+                cx.bezierCurveTo(1.27, -7.84, 2.83, -8.6, 4.45, -8.6);
+                cx.bezierCurveTo(7.35, -8.6, 9.6, -6.35, 9.6, -3.45);
+                cx.bezierCurveTo(9.6, 0.3, 6.4, 3.2, 0, 8.8);
+                cx.closePath();
+            };
+            cx.save();
+            cx.translate(midX, midY);
+            const s = baseSizePx / 24;
+            cx.scale(s, s);
+            drawHeartPath();
+            cx.fillStyle = heartCol;
+            cx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+            cx.shadowBlur = 2.4 * scaleRatioX;
+            cx.shadowOffsetY = 1.0 * scaleRatioY;
+            cx.fill();
+            cx.shadowColor = 'transparent';
+            cx.shadowBlur = 0;
+            cx.shadowOffsetY = 0;
+            if (heartCol === '#a855f7') {
+                cx.beginPath();
+                cx.arc(5.2, -5.2, 1.5, 0, Math.PI * 2);
+                cx.fillStyle = '#fde047';
+                cx.fill();
+            } else {
+                cx.beginPath();
+                cx.arc(-4.2, -3.9, 2.7, Math.PI * 1.05, Math.PI * 1.48, false);
+                cx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+                cx.lineWidth = 1.5;
+                cx.lineCap = 'round';
+                cx.stroke();
+            }
+            cx.restore();
+        } else {
+            const sprImg = getPreloadedFluentEmojiImg(tokenKey);
+            cx.save();
+            cx.translate(midX, midY);
+            cx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+            cx.shadowBlur = 2.4 * scaleRatioX;
+            cx.shadowOffsetY = 1.0 * scaleRatioY;
+            if (sprImg && sprImg.complete && sprImg.naturalWidth > 0) {
+                cx.imageSmoothingEnabled = true;
+                cx.imageSmoothingQuality = 'high';
+                const drawSz = baseSizePx * 1.26;
+                cx.drawImage(sprImg, -drawSz * 0.5, -drawSz * 0.5, drawSz, drawSz);
+                cx.restore();
+                if (drawSz > 52) applySubtleSpriteSharpness(cx, boxW, boxH, 0.22);
+            } else {
+                shouldCache = false;
+                cx.font = `${baseSizePx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+                cx.textAlign = 'center';
+                cx.textBaseline = 'middle';
+                cx.fillText(tokenKey, 0, 0);
+                cx.restore();
+            }
+        }
+
+        const entry = { canvas: c, halfW: boxW * 0.5, halfH: boxH * 0.5 };
+        if (shouldCache) liveCheerSpriteCache.set(cacheKey, entry);
+        return entry;
+    }
+
+    function getCachedGiftIconSprite(iconStr, iconFontPx, gs) {
+        const key = `v6_${iconStr}_${iconFontPx}_${Math.round(gs * 10)}`;
+        if (liveGiftIconSpriteCache.has(key)) {
+            return liveGiftIconSpriteCache.get(key);
+        }
+        const pad = Math.ceil(12 * gs);
+        const side = Math.ceil(iconFontPx + pad * 2);
+        const c = document.createElement('canvas');
+        c.width = side;
+        c.height = side;
+        const cx = c.getContext('2d');
+        const sprImg = getPreloadedFluentEmojiImg(iconStr);
+        let shouldCache = true;
+        cx.save();
+        cx.translate(side * 0.5, side * 0.5);
+        cx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+        cx.shadowBlur = 3.5 * gs;
+        cx.shadowOffsetY = 1.5 * gs;
+        if (sprImg && sprImg.complete && sprImg.naturalWidth > 0) {
+            cx.imageSmoothingEnabled = true;
+            cx.imageSmoothingQuality = 'high';
+            const drawSz = iconFontPx * 1.26;
+            cx.drawImage(sprImg, -drawSz * 0.5, -drawSz * 0.5, drawSz, drawSz);
+            cx.restore();
+            if (drawSz > 52) applySubtleSpriteSharpness(cx, side, side, 0.22);
+        } else {
+            shouldCache = false;
+            cx.font = `${iconFontPx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+            cx.textAlign = 'center';
+            cx.textBaseline = 'middle';
+            cx.fillText(iconStr, 0, 0);
+            cx.restore();
+        }
+        const entry = { canvas: c, half: side * 0.5 };
+        if (shouldCache) liveGiftIconSpriteCache.set(key, entry);
+        return entry;
+    }
+
+    function drawVectorHeartOnCanvas(ctx, cx, cy, size, fillColor, alpha, rotRad = 0, withNeonAura = false) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.translate(cx, cy);
+        if (rotRad) ctx.rotate(rotRad);
+
+        const s = size / 24;
+        ctx.scale(s, s);
+        ctx.beginPath();
+        ctx.moveTo(0, 8.8);
+        ctx.bezierCurveTo(-6.4, 3.2, -9.6, 0.3, -9.6, -3.45);
+        ctx.bezierCurveTo(-9.6, -6.35, -7.35, -8.6, -4.45, -8.6);
+        ctx.bezierCurveTo(-2.83, -8.6, -1.27, -7.84, 0, -6.62);
+        ctx.bezierCurveTo(1.27, -7.84, 2.83, -8.6, 4.45, -8.6);
+        ctx.bezierCurveTo(7.35, -8.6, 9.6, -6.35, 9.6, -3.45);
+        ctx.bezierCurveTo(9.6, 0.3, 6.4, 3.2, 0, 8.8);
+        ctx.closePath();
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // ★ 在录屏 Canvas 上绘制发光四角星芒（✦，用于礼物胶囊与飘屏表情包高光点缀）
+    function drawCanvasSparkleStar(ctx, cx, cy, outerR, innerR, color, alpha, rotRad = 0) {
+        if (alpha <= 0.01 || outerR <= 0.5) return;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.translate(cx, cy);
+        if (rotRad) ctx.rotate(rotRad);
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+            const r = (i % 2 === 0) ? outerR : innerR;
+            const angle = (i * Math.PI) / 4;
+            const px = Math.cos(angle) * r;
+            const py = Math.sin(angle) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = color || '#fef08a';
+        ctx.shadowColor = color || '#fde047';
+        ctx.shadowBlur = outerR * 1.4;
+        ctx.fill();
+        ctx.restore();
+    }
+
+    // ★ 在录屏 Canvas 上绘制圆角矩形辅助函数
+    function drawLiveRoundRect(ctx, x, y, w, h, r) {
+        const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rad);
+        ctx.arcTo(x + w, y + h, x, y + h, rad);
+        ctx.arcTo(x, y + h, x, y, rad);
+        ctx.arcTo(x, y, x + w, y, rad);
+        ctx.closePath();
+    }
+
+    // ★ 在录屏 Canvas 上 1:1 绘制抖音蓝紫财富等级胶囊牌（含左侧矢量星钻 + 右侧数字）
+    function drawCanvasLvBadge(ctx, x, y, lv, s, fontStack) {
+        const n = parseInt(lv, 10) || 0;
+        if (n <= 0) return 0;
+        const txt = String(n);
+        const h = Math.round(13.2 * s);
+        const fontPx = Math.round(8.4 * s);
+        ctx.save();
+        ctx.font = `800 ${fontPx}px "Inter", ${fontStack}`;
+        const numW = ctx.measureText(txt).width;
+        const icoSize = 8.4 * s;
+        const padL = 3.5 * s;
+        const padR = 4.8 * s;
+        const gap = 2 * s;
+        const w = Math.ceil(padL + icoSize + gap + numW + padR);
+
+        const grad = ctx.createLinearGradient(x, y, x + w, y);
+        if (n <= 15) {
+            grad.addColorStop(0, '#4aa1fa');
+            grad.addColorStop(1, '#3b74f6');
+        } else if (n <= 29) {
+            grad.addColorStop(0, '#5c73fa');
+            grad.addColorStop(1, '#7d5bfa');
+        } else {
+            grad.addColorStop(0, '#8655f8');
+            grad.addColorStop(1, '#b84bf8');
+        }
+        drawLiveRoundRect(ctx, x, y, w, h, h / 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // 左侧矢量钻石星芒
+        const cx = x + padL + icoSize * 0.5;
+        const cy = y + h * 0.5;
+        const r = icoSize * 0.44;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r);
+        ctx.lineTo(cx + r * 0.88, cy - r * 0.25);
+        ctx.lineTo(cx + r * 0.52, cy + r * 0.92);
+        ctx.lineTo(cx - r * 0.52, cy + r * 0.92);
+        ctx.lineTo(cx - r * 0.88, cy - r * 0.25);
+        ctx.closePath();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r * 0.65);
+        ctx.lineTo(cx + r * 0.25, cy - r * 0.15);
+        ctx.lineTo(cx + r * 0.72, cy);
+        ctx.lineTo(cx + r * 0.25, cy + r * 0.15);
+        ctx.lineTo(cx, cy + r * 0.65);
+        ctx.lineTo(cx - r * 0.25, cy + r * 0.15);
+        ctx.lineTo(cx - r * 0.72, cy);
+        ctx.lineTo(cx - r * 0.25, cy - r * 0.15);
+        ctx.closePath();
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.fillText(txt, x + padL + icoSize + gap, y + h * 0.52);
+        ctx.restore();
+        return w;
+    }
+
+    // ★ 在录屏 Canvas 上 1:1 绘制橙粉粉丝团勋章胶囊牌（含左侧星翼爱心 + 右侧数字）
+    function drawCanvasFanBadge(ctx, x, y, fanLv, s, fontStack) {
+        const n = parseInt(fanLv, 10) || 0;
+        if (n <= 0) return 0;
+        const txt = String(n);
+        const h = Math.round(13.2 * s);
+        const fontPx = Math.round(8.4 * s);
+        ctx.save();
+        ctx.font = `800 ${fontPx}px "Inter", ${fontStack}`;
+        const numW = ctx.measureText(txt).width;
+        const icoSize = 8.4 * s;
+        const padL = 3.2 * s;
+        const padR = 4.8 * s;
+        const gap = 2 * s;
+        const w = Math.ceil(padL + icoSize + gap + numW + padR);
+
+        const grad = ctx.createLinearGradient(x, y, x + w, y);
+        grad.addColorStop(0, '#fb923c');
+        grad.addColorStop(0.55, '#f97316');
+        grad.addColorStop(1, '#f43f5e');
+        drawLiveRoundRect(ctx, x, y, w, h, h / 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // 左侧白色小爱心徽章
+        drawVectorHeartOnCanvas(ctx, x + padL + icoSize * 0.5, y + h * 0.52, icoSize * 1.15, '#fff7ed', 0.96);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.fillText(txt, x + padL + icoSize + gap, y + h * 0.52);
+        ctx.restore();
+        return w;
+    }
+
+    // ★ 辅助函数：将长文本按最大像素宽度自动拆分为多行（100% 完整保留全部文字，绝不截断加省略号 ...，带哈希缓存消除每帧重复 measureText）
+    const liveWrapTextCache = new Map();
+    function wrapCanvasTextLines(ctx, text, maxW) {
+        const str = String(text || '');
+        if (!str) return [''];
+        const cacheKey = `${ctx.font}|${Math.round(maxW)}|${str}`;
+        const cached = liveWrapTextCache.get(cacheKey);
+        if (cached) return cached;
+        const chars = Array.from(str);
+        const lines = [];
+        let cur = '';
+        for (let i = 0; i < chars.length; i++) {
+            const next = cur + chars[i];
+            if (cur && ctx.measureText(next).width > maxW) {
+                lines.push(cur);
+                cur = chars[i];
+            } else {
+                cur = next;
+            }
+        }
+        if (cur) lines.push(cur);
+        const res = lines.length > 0 ? lines : [''];
+        if (liveWrapTextCache.size > 400) liveWrapTextCache.clear();
+        liveWrapTextCache.set(cacheKey, res);
+        return res;
+    }
+
+    // ★ 预加载真人头像 Image 池供视频导出时礼物弹窗每轮切换不同头像使用
+    const exportGiftAvatarImages = [];
+    function ensureExportGiftAvatarPoolLoaded() {
+        if (exportGiftAvatarImages.length > 0) return;
+        const db = window.LAYA_ASIAN_AVATARS || {};
+        const beauties = Array.isArray(db.beauties) ? db.beauties : [];
+        const guys = Array.isArray(db.guys) ? db.guys : [];
+        const vibes = Array.isArray(db.vibes) ? db.vibes.slice(0, 12) : [];
+        const pets = Array.isArray(db.pets) ? db.pets.slice(0, 10) : [];
+        const pool = [...beauties, ...guys, ...vibes, ...pets];
+        pool.slice(0, 48).forEach(url => {
+            if (!url) return;
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.src = url;
+            exportGiftAvatarImages.push(img);
+        });
+    }
+    setTimeout(ensureExportGiftAvatarPoolLoaded, 400);
+
+    // ★ 在录屏 Canvas 上绘制单条或多行自动换行弹幕胶囊气泡（框体比例 boxS 与里面文字比例 fontS 完全独立分开，1:1 还原预览画面）
+    function drawSingleLiveChatBubbleOnCanvas(ctx, baseX, rowTopY, maxBubbleW, rowData, badgeSeedIdx, fontS, boxS, dmTextColor, showRowHeart, fontStack, dryRun = false) {
+        const { lv, fanLv, isAdmin, nickPart, msg, isJoinRow } = rowData;
+        const hasBadges = (lv > 0 || fanLv > 0 || isAdmin);
+        const padX = Math.round(7.5 * boxS);
+        const padY = Math.round(2.8 * boxS);
+        const cornerR = Math.round(10.5 * boxS);
+        const itemGap = Math.round(3.5 * fontS);
+        const badgeH = Math.round(13.2 * fontS);
+        const fontPx = Math.max(7, Math.round(10 * fontS));
+        const lineStepH = Math.max(Math.round(fontPx * 1.34), Math.round(14.0 * fontS));
+
+        ctx.save();
+        ctx.font = `800 ${fontPx}px "Inter", ${fontStack}`;
+        const lvW = lv > 0 ? Math.ceil((lv >= 10 ? 26.5 : 21.5) * fontS) : 0;
+        const fanW = fanLv > 0 ? Math.ceil((fanLv >= 10 ? 26.2 : 21.2) * fontS) : 0;
+        const admW = isAdmin ? Math.ceil(14.5 * fontS) : 0;
+        const nickFull = isJoinRow ? `${nickPart} ` : `${nickPart}：`;
+        const nickW = ctx.measureText(nickFull).width;
+
+        let prefixContentW = 0;
+        if (lvW > 0) prefixContentW += lvW + itemGap;
+        if (fanW > 0) prefixContentW += fanW + itemGap;
+        if (admW > 0) prefixContentW += admW + itemGap;
+        prefixContentW += nickW;
+
+        ctx.font = `600 ${fontPx}px ${fontStack}`;
+        const displayMsg = String(msg || '');
+        const effectiveShowHeart = showRowHeart && !isJoinRow;
+        const heartW = effectiveShowHeart ? Math.ceil(12 * fontS) : 0;
+        const msgW = ctx.measureText(displayMsg).width;
+        const innerMaxW = Math.max(72 * boxS, maxBubbleW - padX * 2);
+
+        // 判断是否单行即可放下，或者像预览画面 (.live-chat-bubble flex-wrap: wrap) 一样将长弹幕换到第二行完整展示
+        const fitsSingleLine = isJoinRow || ((prefixContentW + msgW + heartW) <= innerMaxW);
+
+        if (fitsSingleLine) {
+            const rowH = Math.max(Math.round(14 * boxS), Math.round(padY * 2 + Math.max(badgeH, Math.round(fontPx * 1.28))));
+            const totalBubbleW = Math.min(maxBubbleW, Math.ceil(padX * 2 + prefixContentW + msgW + heartW));
+            if (dryRun) {
+                ctx.restore();
+                return rowH;
+            }
+
+            // 1) 圆角深色半透明气泡背景
+            drawLiveRoundRect(ctx, baseX, rowTopY, totalBubbleW, rowH, cornerR);
+            ctx.fillStyle = 'rgba(10, 12, 20, 0.50)';
+            ctx.fill();
+            ctx.lineWidth = Math.max(1, 0.8 * boxS);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+            ctx.stroke();
+
+            // 2) 绘制徽章 + 昵称 + 弹幕文字
+            let curX = baseX + padX;
+            const badgeY = rowTopY + Math.round((rowH - badgeH) / 2);
+            if (lv > 0) {
+                const actualLvW = drawCanvasLvBadge(ctx, curX, badgeY, lv, fontS, fontStack);
+                curX += actualLvW + itemGap;
+            }
+            if (fanLv > 0) {
+                const actualFanW = drawCanvasFanBadge(ctx, curX, badgeY, fanLv, fontS, fontStack);
+                curX += actualFanW + itemGap;
+            }
+            if (isAdmin) {
+                const aw = Math.round(14.2 * fontS);
+                drawLiveRoundRect(ctx, curX, badgeY, aw, badgeH, 3.5 * fontS);
+                const agrad = ctx.createLinearGradient(curX, badgeY, curX + aw, badgeY);
+                agrad.addColorStop(0, '#ef4444');
+                agrad.addColorStop(1, '#f43f5e');
+                ctx.fillStyle = agrad;
+                ctx.fill();
+                ctx.font = `800 ${Math.round(8 * fontS)}px ${fontStack}`;
+                ctx.fillStyle = '#ffffff';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('管', curX + aw / 2, badgeY + badgeH * 0.52);
+                curX += aw + itemGap;
+            }
+
+            const textMidY = rowTopY + rowH * 0.53;
+            ctx.font = `800 ${fontPx}px ${fontStack}`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            const useRainbow = !swLiveRainbowNick || swLiveRainbowNick.checked;
+            if (!useRainbow) {
+                ctx.fillStyle = '#93c5fd';
+                ctx.fillText(nickFull, curX, textMidY);
+                curX += ctx.measureText(nickFull).width;
+            } else if (!hasBadges || isJoinRow) {
+                ctx.fillStyle = PLAIN_VIEWER_NICK_PALETTE[badgeSeedIdx % PLAIN_VIEWER_NICK_PALETTE.length];
+                ctx.fillText(nickFull, curX, textMidY);
+                curX += ctx.measureText(nickFull).width;
+            } else if (badgeSeedIdx % 2 === 0 && nickPart.length >= 2) {
+                const chars = Array.from(nickPart);
+                for (let cIdx = 0; cIdx < chars.length; cIdx++) {
+                    const ch = chars[cIdx];
+                    ctx.fillStyle = RAINBOW_CHAR_COLORS[(badgeSeedIdx + cIdx) % RAINBOW_CHAR_COLORS.length];
+                    ctx.fillText(ch, curX, textMidY);
+                    curX += ctx.measureText(ch).width;
+                }
+                ctx.fillStyle = '#cbd5e1';
+                ctx.fillText('：', curX, textMidY);
+                curX += ctx.measureText('：').width;
+            } else {
+                ctx.fillStyle = COLORFUL_NICK_PALETTE[badgeSeedIdx % COLORFUL_NICK_PALETTE.length];
+                ctx.fillText(nickFull, curX, textMidY);
+                curX += ctx.measureText(nickFull).width;
+            }
+
+            ctx.font = `600 ${fontPx}px ${fontStack}`;
+            ctx.fillStyle = isJoinRow ? 'rgba(255, 255, 255, 0.88)' : (dmTextColor || '#ffffff');
+            ctx.fillText(displayMsg, curX, textMidY);
+            curX += msgW;
+
+            if (effectiveShowHeart) {
+                drawVectorHeartOnCanvas(ctx, curX + 6 * fontS, textMidY, 9.5 * fontS, '#c084fc', 0.95);
+            }
+            ctx.restore();
+            return rowH;
+        }
+
+        // ★ 多行完整换行模式（如预览图中「江南煙雨客：\n身材管理得太厲害了，愛了愛了」与「🧡19 浪漫遊蕩者：\n主播今天完全是在瘋狂試探邊緣啊」）
+        const msgWrapMaxW = Math.max(60 * boxS, innerMaxW - heartW);
+        const msgLines = wrapCanvasTextLines(ctx, displayMsg, msgWrapMaxW);
+        let maxMsgLineW = 0;
+        for (let mIdx = 0; mIdx < msgLines.length; mIdx++) {
+            const lw = ctx.measureText(msgLines[mIdx]).width + (mIdx === msgLines.length - 1 ? heartW : 0);
+            if (lw > maxMsgLineW) maxMsgLineW = lw;
+        }
+        const totalLines = 1 + msgLines.length;
+        const rowH = Math.round(padY * 2 + totalLines * lineStepH);
+        const totalBubbleW = Math.min(maxBubbleW, Math.ceil(padX * 2 + Math.max(prefixContentW, maxMsgLineW)));
+
+        if (dryRun) {
+            ctx.restore();
+            return rowH;
+        }
+
+        // 1) 绘制多行圆角深色半透明气泡背景
+        drawLiveRoundRect(ctx, baseX, rowTopY, totalBubbleW, rowH, cornerR);
+        ctx.fillStyle = 'rgba(10, 12, 20, 0.50)';
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, 0.8 * boxS);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+        ctx.stroke();
+
+        // 2) 第一行：绘制蓝牌、橙牌、红管字牌、彩色/彩虹昵称
+        let curX = baseX + padX;
+        const line1MidY = rowTopY + padY + lineStepH * 0.52;
+        const badgeY = Math.round(line1MidY - badgeH / 2);
+
+        if (lv > 0) {
+            const actualLvW = drawCanvasLvBadge(ctx, curX, badgeY, lv, fontS, fontStack);
+            curX += actualLvW + itemGap;
+        }
+        if (fanLv > 0) {
+            const actualFanW = drawCanvasFanBadge(ctx, curX, badgeY, fanLv, fontS, fontStack);
+            curX += actualFanW + itemGap;
+        }
+        if (isAdmin) {
+            const aw = Math.round(14.2 * fontS);
+            drawLiveRoundRect(ctx, curX, badgeY, aw, badgeH, 3.5 * fontS);
+            const agrad = ctx.createLinearGradient(curX, badgeY, curX + aw, badgeY);
+            agrad.addColorStop(0, '#ef4444');
+            agrad.addColorStop(1, '#f43f5e');
+            ctx.fillStyle = agrad;
+            ctx.fill();
+            ctx.font = `800 ${Math.round(8 * fontS)}px ${fontStack}`;
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('管', curX + aw / 2, badgeY + badgeH * 0.52);
+            curX += aw + itemGap;
+        }
+
+        ctx.font = `800 ${fontPx}px ${fontStack}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const useRainbow = !swLiveRainbowNick || swLiveRainbowNick.checked;
+        if (!useRainbow) {
+            ctx.fillStyle = '#93c5fd';
+            ctx.fillText(nickFull, curX, line1MidY);
+        } else if (!hasBadges) {
+            ctx.fillStyle = PLAIN_VIEWER_NICK_PALETTE[badgeSeedIdx % PLAIN_VIEWER_NICK_PALETTE.length];
+            ctx.fillText(nickFull, curX, line1MidY);
+        } else if (badgeSeedIdx % 2 === 0 && nickPart.length >= 2) {
+            const chars = Array.from(nickPart);
+            for (let cIdx = 0; cIdx < chars.length; cIdx++) {
+                const ch = chars[cIdx];
+                ctx.fillStyle = RAINBOW_CHAR_COLORS[(badgeSeedIdx + cIdx) % RAINBOW_CHAR_COLORS.length];
+                ctx.fillText(ch, curX, line1MidY);
+                curX += ctx.measureText(ch).width;
+            }
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillText('：', curX, line1MidY);
+        } else {
+            ctx.fillStyle = COLORFUL_NICK_PALETTE[badgeSeedIdx % COLORFUL_NICK_PALETTE.length];
+            ctx.fillText(nickFull, curX, line1MidY);
+        }
+
+        // 3) 第二行及后续行：完整绘制弹幕正文内容（绝无省略号截断）
+        ctx.font = `600 ${fontPx}px ${fontStack}`;
+        ctx.fillStyle = dmTextColor || '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        for (let mIdx = 0; mIdx < msgLines.length; mIdx++) {
+            const lineTxt = msgLines[mIdx];
+            const lineMidY = rowTopY + padY + (1 + mIdx + 0.54) * lineStepH;
+            const msgStartX = baseX + padX;
+            ctx.fillText(lineTxt, msgStartX, lineMidY);
+            if (effectiveShowHeart && mIdx === msgLines.length - 1) {
+                const lw = ctx.measureText(lineTxt).width;
+                drawVectorHeartOnCanvas(ctx, msgStartX + lw + 6 * fontS, lineMidY, 9.5 * fontS, '#c084fc', 0.95);
+            }
+        }
+
+        ctx.restore();
+        return rowH;
+    }
+
+    // ★ 录屏导出开始前：快照用户在网页画面上设置好的礼物、头像、连击数字、弹幕位置与进场游标，并预生成后续每一轮不重复的【新头像 + 新名字 + 新礼物】序列
+    window.__captureLiveExportInitialState = function () {
+        if (liveChatRollTimer) { clearInterval(liveChatRollTimer); liveChatRollTimer = null; }
+        if (liveJoinTickerTimer) { clearInterval(liveJoinTickerTimer); liveJoinTickerTimer = null; }
+        if (liveHeartTimer) { clearInterval(liveHeartTimer); liveHeartTimer = null; }
+        if (liveFloatingHearts) { liveFloatingHearts.innerHTML = ''; }
+        if (liveGiftComboTimer) { clearInterval(liveGiftComboTimer); liveGiftComboTimer = null; }
+        if (liveGiftComboBounceTimer) { clearInterval(liveGiftComboBounceTimer); liveGiftComboBounceTimer = null; }
+        if (giftEmptyGapPhaseTimer) { clearTimeout(giftEmptyGapPhaseTimer); giftEmptyGapPhaseTimer = null; }
+        if (giftFadeOutPhaseTimer) { clearTimeout(giftFadeOutPhaseTimer); giftFadeOutPhaseTimer = null; }
+
+        ensureExportGiftAvatarPoolLoaded();
+
+        const snapSender = (liveGiftSenderName && liveGiftSenderName.textContent.trim())
+            || (inLiveGiftUser && inLiveGiftUser.value.trim())
+            || '皓哥';
+        const snapGiftDesc = (liveGiftDescTxt && liveGiftDescTxt.textContent.trim())
+            || (inLiveGiftName && inLiveGiftName.value.trim())
+            || '送 嘉年華';
+        const snapGiftIcon = (liveGiftItemIcon && liveGiftItemIcon.textContent.trim())
+            || (inLiveGiftIcon && inLiveGiftIcon.value.trim())
+            || inferGiftIconFromName(snapGiftDesc)
+            || '🎠';
+        const snapBaseColor = (inLiveGiftColor && inLiveGiftColor.value) || '#9333ea';
+        const matchedCat = LIVE_GIFT_CATALOG.find(item => item.icon === snapGiftIcon || snapGiftDesc.includes(item.name.replace(/^[^\s]+\s+/, '')));
+        const snapEndColor = matchedCat ? matchedCat.endColor : (currentGiftEndColor || 'rgba(245, 158, 11, 0.85)');
+        const { minQty, maxQty } = getLiveGiftQtyRange();
+        const rawCombo = (liveGiftComboNum && liveGiftComboNum.textContent.trim())
+            || (inLiveGiftCount && inLiveGiftCount.value.trim())
+            || ('x' + minQty);
+        let parsedCombo = parseInt(rawCombo.replace(/[^\d]/g, ''), 10);
+        if (Number.isNaN(parsedCombo) || parsedCombo < 1) parsedCombo = minQty;
+        const snapComboTxt = 'x' + parsedCombo;
+
+        let snapAvatarImg = liveGiftSenderAv;
+        let snapAvatarSrc = '';
+        if (liveGiftSenderAv) {
+            const avSrc = liveGiftSenderAv.getAttribute('data-export-src') || liveGiftSenderAv.src;
+            if (avSrc) {
+                snapAvatarSrc = avSrc;
+                if (liveGiftSenderAv.complete && liveGiftSenderAv.naturalWidth > 0) {
+                    snapAvatarImg = liveGiftSenderAv;
+                } else {
+                    const cloneAv = new Image();
+                    cloneAv.crossOrigin = 'anonymous';
+                    cloneAv.src = avSrc;
+                    snapAvatarImg = cloneAv;
+                }
+            }
+        }
+
+        // 预生成 80 轮互不重复的送礼序列（第 0 轮为画面当前展示的送礼，第 1~79 轮每次都换不同真人头像、不同送礼人名字、不同礼物与图标）
+        const cycleSequence = [{
+            sender: snapSender,
+            giftDesc: snapGiftDesc,
+            giftIcon: snapGiftIcon,
+            baseColor: snapBaseColor,
+            endColor: snapEndColor,
+            comboNumVal: parsedCombo,
+            comboTxt: snapComboTxt,
+            avatarImg: snapAvatarImg
+        }];
+
+        const readyAvPool = exportGiftAvatarImages.filter(img => img && img.complete && img.naturalWidth > 0);
+        const activeAvPool = readyAvPool.length > 0 ? readyAvPool : exportGiftAvatarImages;
+        let prevUserIdx = giftUserPresets.indexOf(snapSender);
+        let prevCatIdx = LIVE_GIFT_CATALOG.findIndex(item => item.icon === snapGiftIcon || snapGiftDesc.includes(item.name.replace(/^[^\s]+\s+/, '')));
+        let prevAvIdx = activeAvPool.findIndex(img => img && img.src === snapAvatarSrc);
+
+        for (let step = 1; step < 80; step++) {
+            let uIdx = (prevUserIdx + 1 + Math.floor(Math.random() * Math.max(1, giftUserPresets.length - 2))) % giftUserPresets.length;
+            if (uIdx < 0) uIdx = step % giftUserPresets.length;
+            prevUserIdx = uIdx;
+
+            let gIdx = (prevCatIdx + 1 + Math.floor(Math.random() * Math.max(1, LIVE_GIFT_CATALOG.length - 2))) % LIVE_GIFT_CATALOG.length;
+            if (gIdx < 0) gIdx = step % LIVE_GIFT_CATALOG.length;
+            prevCatIdx = gIdx;
+            const catItem = LIVE_GIFT_CATALOG[gIdx];
+
+            let avImg = snapAvatarImg;
+            if (activeAvPool.length > 0) {
+                let aIdx = (prevAvIdx + 1 + Math.floor(Math.random() * Math.max(1, activeAvPool.length - 2))) % activeAvPool.length;
+                if (aIdx < 0) aIdx = step % activeAvPool.length;
+                prevAvIdx = aIdx;
+                avImg = activeAvPool[aIdx] || snapAvatarImg;
+            }
+
+            const startQtyStr = pickRandomGiftQtyInRange(true);
+            const startQtyNum = parseInt(startQtyStr.replace(/[^\d]/g, ''), 10) || minQty;
+
+            cycleSequence.push({
+                sender: giftUserPresets[uIdx],
+                giftDesc: catItem.name,
+                giftIcon: catItem.icon,
+                baseColor: catItem.color,
+                endColor: catItem.endColor,
+                comboNumVal: startQtyNum,
+                comboTxt: 'x' + startQtyNum,
+                avatarImg: avImg
+            });
+        }
+
+        window.__liveExportInitialState = {
+            sender: snapSender,
+            giftDesc: snapGiftDesc,
+            giftIcon: snapGiftIcon,
+            baseColor: snapBaseColor,
+            endColor: snapEndColor,
+            comboNumVal: parsedCombo,
+            comboTxt: snapComboTxt,
+            avatarImg: snapAvatarImg,
+            cycleSequence: cycleSequence,
+            rollTickCount: liveRollTickCount,
+            joinCursor: liveJoinCursor,
+            inEmptyGap: isGiftInEmptyGapNow
+        };
+    };
+
+    window.__restoreLiveExportAfterDone = function () {
+        const snap = window.__liveExportInitialState;
+        window.__liveExportInitialState = null;
+        if (snap) {
+            if (inLiveGiftUser) inLiveGiftUser.value = snap.sender;
+            if (inLiveGiftName) inLiveGiftName.value = snap.giftDesc;
+            if (inLiveGiftIcon) inLiveGiftIcon.value = snap.giftIcon;
+            if (inLiveGiftCount) inLiveGiftCount.value = snap.comboTxt;
+            if (inLiveGiftColor) inLiveGiftColor.value = snap.baseColor;
+            if (inLiveGiftColorHex) inLiveGiftColorHex.value = snap.baseColor;
+            applyLiveGiftBannerState(false, false);
+        }
+        if (isLiveRoomOpenNow()) {
+            restartLiveChatRollTimer();
+            restartLiveHeartTimer();
+            restartLiveGiftAutoCycleTimer();
+        }
+    };
+
+    window.__drawLiveRoomDynamicCanvas = function (ctx, outW, outH, scaleRatioX, scaleRatioY, elapsedSec, exportFontStack) {
+        if (!ctx) return;
+        const activeFont = exportFontStack || '"PingFang SC", "Microsoft YaHei", sans-serif';
+        const safeElapsedSec = Number.isFinite(Number(elapsedSec)) ? Math.max(0, Number(elapsedSec)) : 0;
+        scaleRatioX = (Number.isFinite(Number(scaleRatioX)) && Number(scaleRatioX) > 0) ? Number(scaleRatioX) : 1;
+        scaleRatioY = (Number.isFinite(Number(scaleRatioY)) && Number(scaleRatioY) > 0) ? Number(scaleRatioY) : scaleRatioX;
+        const elapsedMs = safeElapsedSec * 1000;
+        const expSnap = window.__liveExportInitialState || null;
+
+        const fontScalePct = getLiveDmFontScalePct();
+        const dmFontScale = Math.min(2.60, Math.max(0.60, fontScalePct / 100));
+        const boxScalePct = getLiveDmBoxScalePct();
+        const dmBoxScale = Math.min(1.80, Math.max(0.70, boxScalePct / 100));
+        const fontS = scaleRatioX * dmFontScale;
+        const boxS = scaleRatioX * dmBoxScale;
+        const rowGap = Math.round(3.5 * boxS);
+
+        const widthPct = inLiveDmAreaWidth ? (parseInt(inLiveDmAreaWidth.value, 10) || 93) : 93;
+        const layout = window.__liveExportLayout || {};
+        const offXPx = Math.round((liveDmOffsetX || 0) * scaleRatioX);
+        const offYPx = Math.round((liveDmOffsetY || 0) * scaleRatioY);
+        const baseX = (layout.chatBox && layout.chatBox.x)
+            || (layout.scrollBox && layout.scrollBox.x)
+            || (layout.giftBox && layout.giftBox.x)
+            || (Math.round(10 * scaleRatioX) + offXPx);
+        const maxBubbleW = Math.max(
+            180 * scaleRatioX,
+            (layout.chatBox && layout.chatBox.w)
+                || (layout.scrollBox && layout.scrollBox.w)
+                || Math.round((outW - 20 * scaleRatioX) * (widthPct / 100))
+        );
+
+        // 计算底部锚点 Y（紧贴在底部「說點什麼...」输入栏上方，由下至上无缝堆叠：进场条 -> 滚动弹幕 -> 欢迎语 -> 防诈提示 -> 礼物弹窗，且完整保留用户拖拽偏移 offYPx）
+        let curBottomY = (layout.joinBox && (layout.joinBox.y + layout.joinBox.h))
+            || (layout.scrollBox && (layout.scrollBox.y + layout.scrollBox.h))
+            || (layout.botBarBox && (layout.botBarBox.y - Math.round(4 * scaleRatioY) + offYPx))
+            || (layout.chatBox && (layout.chatBox.y + layout.chatBox.h + Math.round(21 * boxS)))
+            || (Math.round(outH - 92 * scaleRatioY) + offYPx);
+
+        const speedLv = getLiveDmSpeedVal();
+        const intervalMs = getLiveDmIntervalMs(speedLv);
+        const joinIntervalMs = getLiveJoinIntervalMs(speedLv);
+        const autoRoll = (speedLv > 0 && intervalMs > 0) && (!swLiveAutoRollDm || swLiveAutoRollDm.checked);
+        const autoJoin = (speedLv > 0 && joinIntervalMs > 0) && (!swLiveAutoRollDm || swLiveAutoRollDm.checked);
+
+        // 0) 第 0 层（左上角 LIVE 在线胶囊内）：动态绘制红点呼吸闪动与扩散水波纹光环 (#live-red-breath-dot，1:1 还原编辑器 .live-red-dot 样式)
+        const livePulseDotEl = document.getElementById('live-red-breath-dot') || document.getElementById('live-pulse-dot') || document.querySelector('#live-left-live-pill .live-red-dot');
+        const liveOnlinePillEl = document.getElementById('live-left-live-pill') || document.getElementById('live-online-pill');
+        const showLivePill = (liveVisStateMap['live-pill'] !== false)
+            && (!liveOnlinePillEl || liveOnlinePillEl.dataset.liveHidden !== 'true')
+            && (!livePulseDotEl || livePulseDotEl.dataset.liveHidden !== 'true');
+        if (showLivePill && layout.redDotBox && layout.redDotBox.w > 0) {
+            const rd = layout.redDotBox;
+            const dotCx = rd.x + rd.w * 0.5;
+            const dotCy = rd.y + rd.h * 0.5;
+            const baseR = Math.max(2.6 * scaleRatioX, Math.min(rd.w, rd.h) * 0.5);
+            const breathPeriod = 1.45;
+            const breathPhase = (elapsedSec % breathPeriod) / breathPeriod;
+            const breathWave = 0.5 - 0.5 * Math.cos(breathPhase * Math.PI * 2); // 0 -> 1 -> 0 平滑呼吸曲线
+            const coreScale = 0.88 + 0.28 * breathWave; // 0.88 <-> 1.16 (与 CSS @keyframes liveRedDotBreath 一致)
+            const coreAlpha = 0.72 + 0.28 * breathWave; // 0.72 <-> 1.00
+
+            ctx.save();
+            // 0.1 外层扩散水波纹光圈 (liveRedDotRipple: scale 0.75 -> 1.85, opacity 0.90 -> 0)
+            const rippleEase = 1 - Math.pow(1 - breathPhase, 2.0);
+            const rippleR = (baseR + 1.8 * scaleRatioX) * (0.75 + 1.10 * rippleEase);
+            const rippleAlpha = Math.max(0, (1 - breathPhase) * 0.85);
+            if (rippleAlpha > 0.02) {
+                ctx.beginPath();
+                ctx.arc(dotCx, dotCy, rippleR, 0, Math.PI * 2);
+                ctx.strokeStyle = `rgba(255, 42, 85, ${rippleAlpha.toFixed(3)})`;
+                ctx.lineWidth = Math.max(1.0, 1.2 * scaleRatioX);
+                ctx.stroke();
+            }
+
+            // 0.2 中心呼吸红点本体 + 原生径向红光（零 shadowBlur 开销，1:1 还原 box-shadow: 0 0 6px #ff2442, 0 0 11px rgba(255, 36, 66, 0.85)）
+            const glowR = baseR * (1.85 + 0.65 * breathWave);
+            const dotGlow = ctx.createRadialGradient(dotCx, dotCy, baseR * 0.25, dotCx, dotCy, glowR);
+            dotGlow.addColorStop(0, `rgba(255, 36, 66, ${(0.55 + 0.30 * breathWave).toFixed(3)})`);
+            dotGlow.addColorStop(1, 'rgba(255, 36, 66, 0)');
+            ctx.fillStyle = dotGlow;
+            ctx.beginPath();
+            ctx.arc(dotCx, dotCy, glowR, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.globalAlpha = coreAlpha;
+            ctx.beginPath();
+            ctx.arc(dotCx, dotCy, baseR * coreScale, 0, Math.PI * 2);
+            ctx.fillStyle = '#ff2442';
+            ctx.fill();
             ctx.restore();
         }
 
-        // 2. 绘制右侧向上飘动的彩色爱心粒子
-        ctx.save();
-        const heartFontPx = Math.round(18 * scaleRatioX);
-        ctx.font = `${heartFontPx}px ${fontStack}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const baseRightX = outW - 32 * scaleRatioX;
-        const baseBottomY = outH - 108 * scaleRatioY;
-        const floatHeight = 180 * scaleRatioY;
+        // 0.5) 顶部动态轮播/横向滚动话题标签文字 (#live-laya-brand-txt，在高清截图与 MP4 录屏导出中 1:1 动态渲染自定义字号与 8 种炫彩动画)
+        const showBrandPill = (liveVisStateMap['brand-pill'] !== false)
+            && (!liveLayaBrandPill || liveLayaBrandPill.dataset.liveHidden !== 'true');
+        if (showBrandPill && layout.brandViewportBox && layout.brandViewportBox.w > 0 && typeof window.__getActiveLiveBrandTopicAtTime === 'function') {
+            const bv = layout.brandViewportBox;
+            const topicPeriod = 2.8;
+            const carouselOn = !swLiveBrandCarousel || swLiveBrandCarousel.checked;
+            const topicStep = carouselOn ? Math.floor(elapsedSec / topicPeriod) : 0;
+            const stepLocalSec = carouselOn ? (elapsedSec - topicStep * topicPeriod) : 0.8;
+            const activeTopicStr = window.__getActiveLiveBrandTopicAtTime(elapsedSec);
+            const customBrandFont = parseFloat(inLiveBrandFontSize ? inLiveBrandFontSize.value : '9') || 9;
+            const brandFontPx = Math.max(7, Math.round(customBrandFont * scaleRatioX));
+            const brandAnimType = typeof window.__getEffectiveLiveBrandAnimType === 'function'
+                ? window.__getEffectiveLiveBrandAnimType()
+                : 'shimmer';
 
-        for (let i = 0; i < 4; i++) {
-            const phase = (elapsedSec * 0.65 + i * 0.25) % 1;
-            const curY = baseBottomY - phase * floatHeight;
-            const swayX = Math.sin((phase * Math.PI * 2) + i * 1.7) * (10 * scaleRatioX);
-            const alpha = phase < 0.15 ? (phase / 0.15) : (phase > 0.72 ? Math.max(0, (1 - phase) / 0.28) : 0.95);
-            ctx.globalAlpha = alpha;
-            ctx.fillText(heartSymbols[i % heartSymbols.length], baseRightX + swayX, curY);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(bv.x - 1 * scaleRatioX, bv.y - 2 * scaleRatioY, bv.w + 2 * scaleRatioX, bv.h + 4 * scaleRatioY);
+            ctx.clip();
+
+            let slideOffY = 0;
+            let slideAlpha = 1;
+            if (carouselOn && topicStep > 0 && stepLocalSec < 0.34) {
+                const t = stepLocalSec / 0.34;
+                const ease = 1 - Math.pow(1 - t, 3);
+                slideOffY = (1 - ease) * (7 * scaleRatioY);
+                slideAlpha = 0.25 + 0.75 * ease;
+            }
+
+            ctx.font = `700 ${brandFontPx}px ${activeFont}`;
+            let drawTopicStr = activeTopicStr;
+            if (brandAnimType === 'typewriter' && elapsedSec > 0) {
+                const chars = Array.from(activeTopicStr);
+                const twPhase = (elapsedSec % 2.4) / 2.4;
+                const visibleLen = twPhase < 0.72
+                    ? Math.max(1, Math.ceil((twPhase / 0.72) * chars.length))
+                    : chars.length;
+                drawTopicStr = chars.slice(0, visibleLen).join('');
+            }
+
+            const topicW = ctx.measureText(drawTopicStr).width;
+            let marqueeOffX = 0;
+            if (brandAnimType === 'none' && topicW > bv.w + 2 * scaleRatioX && elapsedSec > 0) {
+                const overflowW = topicW - bv.w + 6 * scaleRatioX;
+                const mProg = Math.min(1, Math.max(0, (stepLocalSec - 0.35) / Math.max(0.8, topicPeriod - 0.65)));
+                const mWave = 0.5 - 0.5 * Math.cos(mProg * Math.PI * 2);
+                marqueeOffX = -overflowW * mWave;
+            }
+
+            let animScaleX = 1, animScaleY = 1, animOffY = 0;
+            if (brandAnimType === 'breathe') {
+                slideAlpha *= (0.45 + 0.55 * (0.5 + 0.5 * Math.cos((elapsedSec / 1.6) * Math.PI * 2)));
+            } else if (brandAnimType === 'fade') {
+                slideAlpha *= (0.16 + 0.84 * (0.5 + 0.5 * Math.cos((elapsedSec / 2.0) * Math.PI * 2)));
+            } else if (brandAnimType === 'wave') {
+                animOffY = Math.sin((elapsedSec / 1.35) * Math.PI * 2) * (1.8 * scaleRatioY);
+            } else if (brandAnimType === 'bounce') {
+                const bWave = Math.abs(Math.sin((elapsedSec / 1.25) * Math.PI));
+                animScaleX = 1 + bWave * 0.10;
+                animScaleY = 1 - bWave * 0.05;
+                animOffY = -bWave * (1.4 * scaleRatioY);
+            } else if (brandAnimType === 'spin') {
+                const spPhase = (elapsedSec % 2.6) / 2.6;
+                if (spPhase < 0.36) {
+                    animScaleY = Math.max(0.18, Math.abs(Math.cos((spPhase / 0.36) * Math.PI * 2)));
+                }
+            }
+
+            ctx.globalAlpha = slideAlpha;
+            if (brandAnimType === 'shimmer') {
+                const shift = ((elapsedSec * 48) % 120) * scaleRatioX;
+                const grad = ctx.createLinearGradient(bv.x - shift, bv.y, bv.x + Math.max(bv.w, topicW) * 1.8 - shift, bv.y);
+                grad.addColorStop(0, '#f5f3ff');
+                grad.addColorStop(0.28, '#fde047');
+                grad.addColorStop(0.55, '#f472b6');
+                grad.addColorStop(0.8, '#e9d5ff');
+                grad.addColorStop(1, '#fde047');
+                ctx.fillStyle = grad;
+            } else if (brandAnimType === 'rainbow') {
+                const shift = ((elapsedSec * 56) % 140) * scaleRatioX;
+                const grad = ctx.createLinearGradient(bv.x - shift, bv.y, bv.x + Math.max(bv.w, topicW) * 1.9 - shift, bv.y);
+                grad.addColorStop(0, '#ff6b6b');
+                grad.addColorStop(0.22, '#feca57');
+                grad.addColorStop(0.45, '#48dbfb');
+                grad.addColorStop(0.68, '#ff9ff3');
+                grad.addColorStop(0.88, '#54a0ff');
+                grad.addColorStop(1, '#ff6b6b');
+                ctx.fillStyle = grad;
+            } else if (brandAnimType === 'breathe' || brandAnimType === 'bounce') {
+                ctx.fillStyle = '#fef08a';
+            } else {
+                ctx.fillStyle = '#f5f3ff';
+            }
+
+            const drawX = bv.x + marqueeOffX;
+            const drawY = bv.y + bv.h * 0.52 + slideOffY + animOffY;
+            ctx.translate(drawX + topicW * 0.5, drawY);
+            ctx.scale(animScaleX, animScaleY);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(drawTopicStr, -topicW * 0.5, 0);
+            ctx.restore();
         }
-        ctx.restore();
+
+        // 1) 第 1 层（最底部）：高频观众进场通道 (#live-join-ticker-row，如「漫渡 來了」，带滑入微动效)
+        const showJoinTicker = liveDmVisible
+            && (liveVisStateMap['join-ticker'] !== false)
+            && (!liveJoinTickerRow || liveJoinTickerRow.dataset.liveHidden !== 'true')
+            && liveJoinViewerPool.length > 0;
+
+        if (showJoinTicker) {
+            const joinSteps = autoJoin ? Math.floor(elapsedMs / joinIntervalMs) : 0;
+            const joinStepElapsed = (autoJoin && joinIntervalMs > 0) ? (elapsedMs % joinIntervalMs) : 999;
+            const joinSlideProgress = (autoJoin && joinSteps > 0) ? Math.min(1, joinStepElapsed / 210) : 1;
+            const joinSlideEase = 1 - Math.pow(1 - joinSlideProgress, 3);
+            const joinOffsetX = Math.round((1 - joinSlideEase) * (-14 * scaleRatioX));
+            const joinAlpha = 0.35 + 0.65 * joinSlideEase;
+
+            const baseJoinCursor = expSnap ? expSnap.joinCursor : liveJoinCursor;
+            const v = liveJoinViewerPool[(baseJoinCursor + joinSteps) % liveJoinViewerPool.length];
+            const isSimp = window.__currentLangMode === 'simp';
+            const joinTxt = isSimp ? ' 来了' : ' 來了';
+            const jPadX = Math.round(7.5 * boxS);
+            const jPadY = Math.round(2.2 * boxS);
+            const jFontPx = Math.max(7, Math.round(9.6 * fontS));
+            const badgeH = Math.round(13.2 * fontS);
+            const jRowH = Math.max(Math.round(15 * boxS), Math.round(jPadY * 2 + Math.max(badgeH, Math.round(jFontPx * 1.26))));
+            const jY = curBottomY - jRowH;
+            const jX = baseX + joinOffsetX;
+
+            ctx.save();
+            ctx.globalAlpha = joinAlpha;
+            ctx.font = `800 ${jFontPx}px ${activeFont}`;
+            const nickW = ctx.measureText(v.nick).width;
+            ctx.font = `600 ${jFontPx}px ${activeFont}`;
+            const suffixW = ctx.measureText(joinTxt).width;
+            const lvEstW = v.lv > 0 ? Math.ceil((v.lv >= 10 ? 26.5 : 21.5) * fontS) + Math.round(4 * fontS) : 0;
+            const jPillW = Math.ceil(jPadX * 2 + lvEstW + nickW + suffixW);
+
+            drawLiveRoundRect(ctx, jX, jY, jPillW, jRowH, Math.round(10 * boxS));
+            ctx.fillStyle = 'rgba(12, 14, 24, 0.50)';
+            ctx.fill();
+            ctx.lineWidth = Math.max(1, 0.8 * boxS);
+            ctx.strokeStyle = joinSlideProgress < 1 ? 'rgba(147, 197, 253, 0.32)' : 'rgba(255, 255, 255, 0.08)';
+            ctx.stroke();
+
+            let jCurX = jX + jPadX;
+            if (v.lv > 0) {
+                const badgeY = jY + Math.round((jRowH - badgeH) / 2);
+                const realLvW = drawCanvasLvBadge(ctx, jCurX, badgeY, v.lv, fontS, activeFont);
+                jCurX += realLvW + Math.round(4 * fontS);
+            }
+
+            const jMidY = jY + jRowH * 0.53;
+            ctx.font = `800 ${jFontPx}px ${activeFont}`;
+            ctx.fillStyle = '#93c5fd';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(v.nick, jCurX, jMidY);
+            jCurX += nickW;
+
+            ctx.font = `600 ${jFontPx}px ${activeFont}`;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+            ctx.fillText(joinTxt, jCurX, jMidY);
+            ctx.restore();
+
+            curBottomY = jY - rowGap;
+        }
+
+        // 2) 第 2 层：公屏滚动弹幕列表 (#live-chat-list，支持多行自动换行且严丝合缝紧贴欢迎语)
+        const showChatList = liveDmVisible
+            && (liveVisStateMap['chat-list'] !== false)
+            && (!liveChatList || liveChatList.dataset.liveHidden !== 'true');
+
+        if (showChatList) {
+            const allLines = parseLiveDanmakuTexts();
+            const userMaxRows = getLiveMaxRowsVal();
+            const noticeVisNow = (liveVisStateMap['sys-notice'] !== false)
+                && (!swLiveShowNotice || swLiveShowNotice.checked)
+                && (!liveSysNoticeEl || (liveSysNoticeEl.style.display !== 'none' && liveSysNoticeEl.dataset.liveHidden !== 'true'));
+            const maxRows = noticeVisNow ? Math.max(2, userMaxRows - 1) : userMaxRows;
+            const count = Math.max(2, maxRows);
+            const dmTextColor = getLiveDmColor();
+            const showRowHeart = !!(swLiveDmRowHeart && swLiveDmRowHeart.checked);
+            const hasJoinInPool = allLines.some(l => /(\s|^|：|:)(來了|来了)$/.test(String(l).trim()));
+
+            const stepsAdvanced = autoRoll ? Math.floor(elapsedMs / intervalMs) : 0;
+            const stepElapsedMs = autoRoll ? (elapsedMs % intervalMs) : intervalMs;
+            const animDurationMs = autoRoll ? Math.min(220, Math.max(45, intervalMs * 0.78)) : 170;
+            const animProgress = (autoRoll && stepsAdvanced > 0) ? Math.min(1, stepElapsedMs / animDurationMs) : 1;
+            const easeOut = 1 - Math.pow(1 - animProgress, 3);
+
+            const resolveRowSpec = (offsetIdx) => {
+                const baseRollTick = expSnap ? expSnap.rollTickCount : liveRollTickCount;
+                const virtualStep = baseRollTick + stepsAdvanced + offsetIdx;
+                const safeStep = ((virtualStep % 100000) + 100000) % 100000;
+                const globalIdx = safeStep % allLines.length;
+                let rawLine = allLines[globalIdx];
+                if (!hasJoinInPool && (safeStep % 5 === 3)) {
+                    const jViewer = liveJoinViewerPool[safeStep % liveJoinViewerPool.length];
+                    rawLine = `${jViewer.nick} ${window.__currentLangMode === 'simp' ? '来了' : '來了'}`;
+                }
+                const badgeSeedIdx = allLines.length <= count ? safeStep : globalIdx;
+                const parsedRow = parseSingleLiveDanmakuRow(rawLine, badgeSeedIdx);
+                const h = drawSingleLiveChatBubbleOnCanvas(
+                    ctx, baseX, 0, maxBubbleW, parsedRow, badgeSeedIdx, fontS, boxS, dmTextColor, showRowHeart, activeFont, true
+                );
+                return { parsedRow, badgeSeedIdx, h };
+            };
+
+            const curSpecs = [];
+            let curTotalH = 0;
+            for (let i = 0; i < count; i++) {
+                const sp = resolveRowSpec(i);
+                curSpecs.push(sp);
+                curTotalH += sp.h;
+            }
+            curTotalH += Math.max(0, count - 1) * rowGap;
+
+            let winH = curTotalH;
+            let outSpec = null;
+            if (animProgress < 1) {
+                outSpec = resolveRowSpec(-1);
+                const incomingSpec = curSpecs[count - 1];
+                const prevTotalH = curTotalH - incomingSpec.h + outSpec.h;
+                winH = Math.round(prevTotalH + (curTotalH - prevTotalH) * easeOut);
+            }
+
+            const listTopY = curBottomY - winH;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(baseX - 4 * scaleRatioX, listTopY - 2 * scaleRatioY, maxBubbleW + 12 * scaleRatioX, winH + 4 * scaleRatioY);
+            ctx.clip();
+
+            let drawY = listTopY;
+            if (animProgress < 1 && outSpec) {
+                const slideShift = Math.round(easeOut * (outSpec.h + rowGap));
+                drawY = listTopY - slideShift;
+                drawSingleLiveChatBubbleOnCanvas(
+                    ctx, baseX, drawY, maxBubbleW, outSpec.parsedRow, outSpec.badgeSeedIdx, fontS, boxS, dmTextColor, showRowHeart, activeFont, false
+                );
+                drawY += outSpec.h + rowGap;
+            }
+
+            for (let i = 0; i < curSpecs.length; i++) {
+                const sp = curSpecs[i];
+                drawSingleLiveChatBubbleOnCanvas(
+                    ctx, baseX, drawY, maxBubbleW, sp.parsedRow, sp.badgeSeedIdx, fontS, boxS, dmTextColor, showRowHeart, activeFont, false
+                );
+                drawY += sp.h + rowGap;
+            }
+            ctx.restore();
+
+            curBottomY = listTopY - rowGap;
+        }
+
+        // 3) 第 3 层：直播间欢迎语气泡 (#live-room-welcome，带 🎧 图标，紧贴在弹幕列表正上方，0断层)
+        const showWelcomeBar = (liveVisStateMap['welcome-bar'] !== false)
+            && (!swLiveShowWelcome || swLiveShowWelcome.checked)
+            && (!liveRoomWelcomeEl || (liveRoomWelcomeEl.style.display !== 'none' && liveRoomWelcomeEl.dataset.liveHidden !== 'true'));
+
+        if (showWelcomeBar) {
+            const welcomeStr = (liveRoomWelcomeTxt && liveRoomWelcomeTxt.textContent.trim())
+                || (inLiveWelcomeTxt && inLiveWelcomeTxt.value.trim())
+                || liveWelcomePresets[0];
+            const wFontPx = Math.max(7, Math.round(9 * fontS));
+            const wPadX = Math.round(7.5 * boxS);
+            const wPadY = Math.round(3.2 * boxS);
+            const wLineH = Math.max(Math.round(wFontPx * 1.35), Math.round(12.8 * fontS));
+            const iconBoxW = Math.round(13.5 * fontS);
+
+            ctx.save();
+            ctx.font = `700 ${wFontPx}px ${activeFont}`;
+            const wLines = wrapCanvasTextLines(ctx, welcomeStr, Math.max(80 * boxS, maxBubbleW - wPadX * 2 - iconBoxW));
+            let maxWL = 0;
+            wLines.forEach(l => {
+                const lw = ctx.measureText(l).width;
+                if (lw > maxWL) maxWL = lw;
+            });
+            const wH = Math.round(wPadY * 2 + wLines.length * wLineH);
+            const wW = Math.min(maxBubbleW, Math.ceil(wPadX * 2 + iconBoxW + maxWL));
+            const wY = curBottomY - wH;
+
+            drawLiveRoundRect(ctx, baseX, wY, wW, wH, Math.round(8.5 * boxS));
+            ctx.fillStyle = 'rgba(12, 14, 24, 0.54)';
+            ctx.fill();
+            ctx.lineWidth = Math.max(1, 0.85 * boxS);
+            ctx.strokeStyle = 'rgba(168, 85, 247, 0.28)';
+            ctx.stroke();
+
+            // 左侧白色小耳机矢量图标 (避免 Emoji 在不同系统色差)
+            const hcX = baseX + wPadX + iconBoxW * 0.38;
+            const hcY = wY + wH * 0.5;
+            const hr = 4.2 * fontS;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(243, 232, 255, 0.92)';
+            ctx.lineWidth = Math.max(1.2, 1.35 * fontS);
+            ctx.beginPath();
+            ctx.arc(hcX, hcY, hr, Math.PI, 0, false);
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(243, 232, 255, 0.92)';
+            ctx.fillRect(hcX - hr - 0.8 * fontS, hcY - 0.5 * fontS, 2 * fontS, 3.6 * fontS);
+            ctx.fillRect(hcX + hr - 1.2 * fontS, hcY - 0.5 * fontS, 2 * fontS, 3.6 * fontS);
+            ctx.restore();
+
+            ctx.font = `700 ${wFontPx}px ${activeFont}`;
+            ctx.fillStyle = '#f3e8ff';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            for (let idx = 0; idx < wLines.length; idx++) {
+                const ly = wY + wPadY + (idx + 0.54) * wLineH;
+                ctx.fillText(wLines[idx], baseX + wPadX + iconBoxW, ly);
+            }
+            ctx.restore();
+
+            curBottomY = wY - rowGap;
+        }
+
+        // 4) 第 4 层：系统绿色健康直播防诈提示语气泡 (#live-sys-notice，紧贴在欢迎语正上方)
+        const showSysNotice = (liveVisStateMap['sys-notice'] !== false)
+            && (!swLiveShowNotice || swLiveShowNotice.checked)
+            && (!liveSysNoticeEl || (liveSysNoticeEl.style.display !== 'none' && liveSysNoticeEl.dataset.liveHidden !== 'true'));
+
+        if (showSysNotice) {
+            const noticeElRef = liveSysNoticeTxt || liveSysNoticeEl;
+            const noticeStr = (noticeElRef && noticeElRef.textContent.trim())
+                || (inLiveNoticeTxt && inLiveNoticeTxt.value.trim())
+                || liveNoticePresets[0];
+            const nFontPx = Math.max(7, Math.round(8.8 * fontS));
+            const nPadX = Math.round(7.5 * boxS);
+            const nPadY = Math.round(3.5 * boxS);
+            const nLineH = Math.max(Math.round(nFontPx * 1.35), Math.round(12.6 * fontS));
+
+            ctx.save();
+            ctx.font = `600 ${nFontPx}px ${activeFont}`;
+            const nLines = wrapCanvasTextLines(ctx, noticeStr, Math.max(80 * boxS, maxBubbleW - nPadX * 2));
+            let maxNL = 0;
+            nLines.forEach(l => {
+                const lw = ctx.measureText(l).width;
+                if (lw > maxNL) maxNL = lw;
+            });
+            const nH = Math.round(nPadY * 2 + nLines.length * nLineH);
+            const nW = Math.min(maxBubbleW, Math.ceil(nPadX * 2 + maxNL));
+            const nY = curBottomY - nH;
+
+            drawLiveRoundRect(ctx, baseX, nY, nW, nH, Math.round(8.5 * boxS));
+            ctx.fillStyle = 'rgba(12, 14, 24, 0.54)';
+            ctx.fill();
+            ctx.lineWidth = Math.max(1, 0.85 * boxS);
+            ctx.strokeStyle = 'rgba(168, 85, 247, 0.24)';
+            ctx.stroke();
+
+            ctx.fillStyle = '#c4b5fd';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            for (let idx = 0; idx < nLines.length; idx++) {
+                const ly = nY + nPadY + (idx + 0.54) * nLineH;
+                ctx.fillText(nLines[idx], baseX + nPadX, ly);
+            }
+            ctx.restore();
+
+            curBottomY = nY - Math.round(4.5 * scaleRatioY);
+        }
+
+        // 5) 第 5 层（位于公屏最上方）：礼物进场小弹窗 (#live-gift-combo-banner，支持 0~10 档速度 + 中间随机「没人送礼物」空窗间隔)
+        const showGiftBanner = (liveVisStateMap['gift-banner'] !== false)
+            && (!liveGiftComboBanner || liveGiftComboBanner.dataset.liveHidden !== 'true');
+
+        if (showGiftBanner) {
+            const giftSpdLv = getLiveGiftSpeedVal();
+            const switchGiftMs = GIFT_SWITCH_MS_TABLE[giftSpdLv] || 0;
+            const bounceComboMs = GIFT_BOUNCE_MS_TABLE[giftSpdLv] || 0;
+            const autoGiftOn = (giftSpdLv > 0 && switchGiftMs > 0) && (!swLiveAutoCycleGift || swLiveAutoCycleGift.checked);
+            const gapCfg = getLiveGiftEmptyGapConfig();
+            const useEmptyGapInExport = autoGiftOn && gapCfg.enabled;
+
+            // 计算当前录制时刻处于第几个送礼周期、是否处于「消失动画期」或「没人送礼物的空窗间隔期」
+            let giftCycleStep = 0;
+            let giftPhaseMs = 9999;
+            let currentStayMs = Math.max(200, Math.round(gapCfg.staySec * 1000));
+            let currentFadeMs = Math.max(100, Math.round((gapCfg.fadeSec || 0.4) * 1000));
+            let inExportEmptyGap = (!autoGiftOn && isGiftInEmptyGapNow);
+
+            if (useEmptyGapInExport) {
+                const stayMs = Math.max(200, Math.round(gapCfg.staySec * 1000));
+                const fadeMs = Math.max(100, Math.round((gapCfg.fadeSec || 0.4) * 1000));
+                const minGapMs = Math.round(gapCfg.gapMinSec * 1000);
+                const maxGapMs = Math.round(gapCfg.gapMaxSec * 1000);
+                const spanGapMs = Math.max(0, maxGapMs - minGapMs);
+                // 为每个周期生成确定性的伪随机空窗时长（保证导出帧序列平滑连续且每段空窗长短自然变化）
+                let accMs = 0;
+                let stepIdx = 0;
+                while (stepIdx < 800) {
+                    const pseudoRand = ((stepIdx * 9301 + 49297) % 233280) / 233280;
+                    const curGapMs = minGapMs + Math.round(pseudoRand * spanGapMs);
+                    const totalPeriodMs = stayMs + fadeMs + curGapMs;
+                    if (elapsedMs < accMs + totalPeriodMs) {
+                        giftCycleStep = stepIdx;
+                        giftPhaseMs = elapsedMs - accMs;
+                        currentStayMs = stayMs;
+                        currentFadeMs = fadeMs;
+                        inExportEmptyGap = giftPhaseMs >= (stayMs + fadeMs);
+                        break;
+                    }
+                    accMs += totalPeriodMs;
+                    stepIdx++;
+                }
+            } else if (autoGiftOn) {
+                const activeCycleMs = Math.max(400, Math.round(gapCfg.staySec * 1000)) || switchGiftMs;
+                giftCycleStep = Math.floor(elapsedMs / activeCycleMs);
+                giftPhaseMs = elapsedMs % activeCycleMs;
+                currentStayMs = activeCycleMs;
+                currentFadeMs = 0;
+            }
+
+            if (!inExportEmptyGap) {
+            const comboStepInCycle = (autoGiftOn && bounceComboMs > 0) ? Math.floor(Math.min(giftPhaseMs, currentStayMs - 1) / bounceComboMs) : 0;
+            const comboBouncePhase = (autoGiftOn && bounceComboMs > 0 && giftPhaseMs < currentStayMs) ? ((giftPhaseMs % bounceComboMs) / bounceComboMs) : 1;
+
+            // ★ 根据当前送礼轮次 (giftCycleStep) 从预生成的无重复序列中取出对应的送礼人、头像、礼物、配色与起始数量（第 0 轮为画面当前展示状态，后续每一轮头像、昵称、礼物都不一样）
+            const cycleItem = (autoGiftOn && expSnap && Array.isArray(expSnap.cycleSequence) && expSnap.cycleSequence.length > 0)
+                ? expSnap.cycleSequence[giftCycleStep % expSnap.cycleSequence.length]
+                : null;
+
+            let expSender = (cycleItem && cycleItem.sender)
+                || (expSnap && expSnap.sender)
+                || (liveGiftSenderName && liveGiftSenderName.textContent.trim())
+                || (inLiveGiftUser && inLiveGiftUser.value.trim())
+                || '皓哥';
+            let expGiftDesc = (cycleItem && cycleItem.giftDesc)
+                || (expSnap && expSnap.giftDesc)
+                || (liveGiftDescTxt && liveGiftDescTxt.textContent.trim())
+                || (inLiveGiftName && inLiveGiftName.value.trim())
+                || '送 嘉年華';
+            let expGiftIcon = (cycleItem && cycleItem.giftIcon)
+                || (expSnap && expSnap.giftIcon)
+                || (liveGiftItemIcon && liveGiftItemIcon.textContent.trim())
+                || (inLiveGiftIcon && inLiveGiftIcon.value.trim())
+                || inferGiftIconFromName(expGiftDesc)
+                || '🎠';
+            let expBaseColor = (cycleItem && cycleItem.baseColor)
+                || (expSnap && expSnap.baseColor)
+                || (inLiveGiftColor && inLiveGiftColor.value)
+                || '#9333ea';
+            const matchedInitCat = LIVE_GIFT_CATALOG.find(item => item.icon === expGiftIcon || expGiftDesc.includes(item.name.replace(/^[^\s]+\s+/, '')));
+            let expEndColor = (cycleItem && cycleItem.endColor)
+                || (expSnap && expSnap.endColor)
+                || (matchedInitCat ? matchedInitCat.endColor : (currentGiftEndColor || 'rgba(245, 158, 11, 0.85)'));
+            const { minQty: expMinQty, maxQty: expMaxQty } = getLiveGiftQtyRange();
+            let rawExpComboTxt = (cycleItem && cycleItem.comboTxt)
+                || (expSnap && expSnap.comboTxt)
+                || (liveGiftComboNum && liveGiftComboNum.textContent.trim())
+                || (inLiveGiftCount && inLiveGiftCount.value.trim())
+                || ('x' + expMinQty);
+            let expComboNumVal = parseInt(rawExpComboTxt.replace(/[^\d]/g, ''), 10);
+            if (Number.isNaN(expComboNumVal) || expComboNumVal < 1) expComboNumVal = expMinQty;
+            let expComboTxt = 'x' + expComboNumVal;
+
+            if (autoGiftOn && comboStepInCycle > 0) {
+                expComboTxt = getNextGiftComboInRange(expComboNumVal, comboStepInCycle);
+            }
+
+            // 进场滑入动效（第 1 轮起前 240ms）与停留结束后的平滑消失动效（按用户设定的消失时间 fadeSec 渐隐滑出）
+            const enterAnimMs = Math.min(240, Math.round(currentStayMs * 0.35));
+            const isSlidingNewGift = autoGiftOn && giftCycleStep > 0 && giftPhaseMs < enterAnimMs;
+            const isSlidingOutToGap = useEmptyGapInExport && giftPhaseMs >= currentStayMs;
+            let slideOffsetX = 0;
+            let bannerAlpha = 1;
+            if (isSlidingNewGift) {
+                const slideInProgress = Math.min(1, Math.max(0, giftPhaseMs / Math.max(1, enterAnimMs)));
+                const slideEase = 1 - Math.pow(1 - slideInProgress, 3);
+                slideOffsetX = Math.round((1 - slideEase) * (-28 * scaleRatioX));
+                bannerAlpha = Math.min(1, 0.2 + slideEase * 0.8);
+            } else if (isSlidingOutToGap) {
+                const outProgress = Math.min(1, Math.max(0, (giftPhaseMs - currentStayMs) / Math.max(1, currentFadeMs)));
+                const outEase = Math.pow(outProgress, 1.4);
+                slideOffsetX = Math.round(outEase * (-24 * scaleRatioX));
+                bannerAlpha = Math.max(0, 1 - outEase);
+            }
+
+            const gs = scaleRatioX;
+            const gH = Math.round(30 * gs);
+            const gY = Math.max(78 * scaleRatioY, curBottomY - gH);
+            const gX = baseX + slideOffsetX;
+            const avSize = Math.round(24 * gs);
+            const senderFontPx = Math.round(9.8 * gs);
+            const descFontPx = Math.round(8.2 * gs);
+            const iconFontPx = Math.round(18.5 * gs);
+            const comboFontPx = Math.round(15.8 * gs);
+
+            // 连击脉冲波 (0 -> 1 -> 0)：驱动整条胶囊微扩、霓虹外发光增强、礼物图标旋转弹跳与连击数字金光爆发
+            const isComboBouncing = autoGiftOn && comboStepInCycle > 0 && comboBouncePhase < 0.36;
+            const pulseWave = isComboBouncing ? Math.sin((comboBouncePhase / 0.36) * Math.PI) : 0;
+            const bannerPulseScale = 1 + pulseWave * 0.042;
+
+            ctx.save();
+            ctx.globalAlpha = bannerAlpha;
+            ctx.font = `800 ${senderFontPx}px ${activeFont}`;
+            const sNameW = ctx.measureText(expSender).width;
+            ctx.font = `600 ${descFontPx}px ${activeFont}`;
+            const sDescW = ctx.measureText(expGiftDesc).width;
+            const metaW = Math.max(sNameW, sDescW);
+            ctx.font = `italic 900 ${comboFontPx}px "Inter", ${activeFont}`;
+            const comboW = ctx.measureText(expComboTxt).width;
+            const gBannerW = Math.ceil((3.5 + 6 + 6 + 4 + 12) * gs + avSize + metaW + iconFontPx + comboW);
+
+            // 若处于连击脉冲期，以胶囊左侧中点为锚点做微缩放 (liveGiftBannerPulse)
+            if (bannerPulseScale > 1.001) {
+                const pivotX = gX + gBannerW * 0.25;
+                const pivotY = gY + gH * 0.5;
+                ctx.translate(pivotX, pivotY);
+                ctx.scale(bannerPulseScale, bannerPulseScale);
+                ctx.translate(-pivotX, -pivotY);
+            }
+
+            // 5.1 胶囊外部环境柔光、渐变底色与 1px 边框（使用离屏缓存渲染 box-shadow，每轮礼物仅构建 1 次，单帧耗时 < 0.05ms）
+            const pillCacheKey = `${gBannerW}_${gH}_${expBaseColor}_${expEndColor}`;
+            if (liveGiftPillBgCache.key !== pillCacheKey || !liveGiftPillBgCache.canvas) {
+                const pad = Math.ceil(18 * scaleRatioX);
+                const c = document.createElement('canvas');
+                c.width = gBannerW + pad * 2;
+                c.height = gH + pad * 2;
+                const pCtx = c.getContext('2d');
+                pCtx.save();
+                drawLiveRoundRect(pCtx, pad, pad, gBannerW, gH, gH / 2);
+                pCtx.shadowColor = hexToRgba(expBaseColor, 0.58);
+                pCtx.shadowBlur = 13 * scaleRatioX;
+                pCtx.shadowOffsetY = 3 * scaleRatioY;
+                const gGrad = pCtx.createLinearGradient(pad, pad, pad + gBannerW, pad + gH * 0.18);
+                gGrad.addColorStop(0, hexToRgba(expBaseColor, 0.94));
+                gGrad.addColorStop(0.55, hexToRgba(expBaseColor, 0.84));
+                gGrad.addColorStop(1, expEndColor);
+                pCtx.fillStyle = gGrad;
+                pCtx.fill();
+                pCtx.restore();
+
+                pCtx.save();
+                drawLiveRoundRect(pCtx, pad, pad, gBannerW, gH, gH / 2);
+                pCtx.lineWidth = Math.max(1, 1.0 * gs);
+                pCtx.strokeStyle = hexToRgba(expBaseColor, 0.72);
+                pCtx.stroke();
+                pCtx.restore();
+
+                liveGiftPillBgCache = { key: pillCacheKey, canvas: c, pad };
+            }
+            ctx.drawImage(
+                liveGiftPillBgCache.canvas,
+                gX - liveGiftPillBgCache.pad,
+                gY - liveGiftPillBgCache.pad
+            );
+
+            // 5.3 左侧圆形真人送礼头像（1:1 还原编辑器 CSS：border: 1.2px solid rgba(255, 255, 255, 0.9)）
+            const avX = gX + Math.round(3.5 * gs);
+            const avY = gY + Math.round((gH - avSize) / 2);
+            let avatarImgToDraw = (cycleItem && cycleItem.avatarImg && cycleItem.avatarImg.complete && cycleItem.avatarImg.naturalWidth > 0)
+                ? cycleItem.avatarImg
+                : ((expSnap && expSnap.avatarImg && expSnap.avatarImg.complete && expSnap.avatarImg.naturalWidth > 0)
+                    ? expSnap.avatarImg
+                    : liveGiftSenderAv);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(avX + avSize / 2, avY + avSize / 2, avSize / 2, 0, Math.PI * 2);
+            ctx.closePath();
+            ctx.clip();
+            if (avatarImgToDraw && avatarImgToDraw.complete && avatarImgToDraw.naturalWidth > 0) {
+                try {
+                    ctx.drawImage(avatarImgToDraw, avX, avY, avSize, avSize);
+                } catch (avDrawErr) {
+                    ctx.fillStyle = '#1877f2';
+                    ctx.fillRect(avX, avY, avSize, avSize);
+                }
+            } else {
+                ctx.fillStyle = '#1877f2';
+                ctx.fillRect(avX, avY, avSize, avSize);
+            }
+            ctx.restore();
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(avX + avSize / 2, avY + avSize / 2, avSize / 2, 0, Math.PI * 2);
+            ctx.lineWidth = Math.max(1.0, 1.2 * gs);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.90)';
+            ctx.stroke();
+            ctx.restore();
+
+            // 5.4 送礼人昵称与礼物描述（1:1 还原编辑器 CSS：昵称 #ffffff 800，描述 rgba(255,255,255,0.88) 600）
+            const metaX = avX + avSize + Math.round(6 * gs);
+            ctx.save();
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.font = `800 ${senderFontPx}px ${activeFont}`;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(expSender, metaX, gY + gH * 0.35);
+            ctx.font = `600 ${descFontPx}px ${activeFont}`;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+            ctx.fillText(expGiftDesc, metaX, gY + gH * 0.72);
+            ctx.restore();
+
+            // 5.5 礼物图标（使用离屏精灵缓存绘制 drop-shadow，零主画布模糊开销）
+            const iconBounceScale = isComboBouncing
+                ? (1 + pulseWave * 0.34)
+                : 1;
+            const iconRotRad = isComboBouncing
+                ? ((8 * Math.sin(comboBouncePhase / 0.36 * Math.PI * 2)) * Math.PI / 180)
+                : 0;
+            const iconCenterX = metaX + metaW + Math.round(6 * gs) + iconFontPx * 0.5;
+            const iconCenterY = gY + gH * 0.50;
+            const iconSprite = getCachedGiftIconSprite(expGiftIcon, iconFontPx, gs);
+
+            ctx.save();
+            ctx.translate(iconCenterX, iconCenterY);
+            if (iconRotRad) ctx.rotate(iconRotRad);
+            ctx.scale(iconBounceScale, iconBounceScale);
+            ctx.drawImage(iconSprite.canvas, -iconSprite.half, -iconSprite.half);
+            ctx.restore();
+
+            // 5.6 连击数字 (x3 / x99)：1:1 还原编辑器 CSS (.live-gift-combo-num: italic 900 15.8px #fde047, text-shadow: 0 1px 5px rgba(0, 0, 0, 0.85))
+            const comboBounceScale = isComboBouncing ? (1 + pulseWave * 0.34) : 1;
+            const comboRotRad = isComboBouncing ? (-6 * pulseWave * Math.PI / 180) : 0;
+            const comboX = iconCenterX + iconFontPx * 0.55 + Math.round(4 * gs);
+            const comboY = gY + gH * 0.53;
+
+            ctx.save();
+            ctx.translate(comboX, comboY);
+            if (comboRotRad) ctx.rotate(comboRotRad);
+            ctx.scale(comboBounceScale, comboBounceScale);
+            ctx.font = `italic 900 ${comboFontPx}px "Inter", ${activeFont}`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+            ctx.fillText(expComboTxt, 1 * gs, 1.5 * gs);
+            ctx.fillStyle = '#fde047';
+            ctx.fillText(expComboTxt, 0, 0);
+            ctx.restore();
+
+            ctx.restore();
+            } // end if (!inExportEmptyGap)
+        }
+
+        // 6) 动态绘制右下角向上飘动的小表情与彩心粒子（使用离屏精灵缓存 1:1 还原编辑器 24px 精致贴边微光晕，零主画布模糊开销）
+        const density = getLiveHeartDensityVal();
+        const showFloatingHearts = density > 0
+            && (liveVisStateMap['float-hearts'] !== false && liveVisStateMap['floating-hearts'] !== false)
+            && (!liveFloatingHearts || liveFloatingHearts.dataset.liveHidden !== 'true');
+
+        if (showFloatingHearts) {
+            const EXPORT_CHEER_EMOJIS = [
+                '🎉', '✨', '🥳', '🔥', '😄', '🎊', '🤩',
+                '😍', '🌟', '😆', '💖', '🎈', '🥰', '👍',
+                '⚡', '😎', '🧨', '👏', '💥', '❤️‍🔥'
+            ];
+            const heartSizePx = Math.round(19.5 * scaleRatioX);
+            const baseRightX = outW - 31 * scaleRatioX;
+            const baseBottomY = outH - 146 * scaleRatioY;
+            const floatHeight = 212 * scaleRatioY;
+            const particleCount = Math.max(2, Math.min(10, Math.round(density * 0.95)));
+
+            for (let i = 0; i < particleCount; i++) {
+                const speedFactor = 0.42 + density * 0.038;
+                const totalCycleVal = elapsedSec * speedFactor + i * (1 / particleCount);
+                const phase = totalCycleVal % 1;
+                const curY = baseBottomY - phase * floatHeight;
+                const swayX = Math.sin((phase * Math.PI * 2.2) + i * 1.7) * (13 * scaleRatioX);
+                const curX = baseRightX + swayX;
+
+                // 复刻 CSS @keyframes liveHeartFloatUp 的 5 段式弹性缩放曲线 (0.45 -> 1.18 -> 1.06 -> 0.95 -> 0.78)
+                let pScale = 1.0;
+                if (phase < 0.14) {
+                    const t = phase / 0.14;
+                    pScale = 0.45 + (1.18 - 0.45) * (1 - Math.pow(1 - t, 2));
+                } else if (phase < 0.35) {
+                    const t = (phase - 0.14) / 0.21;
+                    pScale = 1.18 - (1.18 - 1.06) * t;
+                } else if (phase < 0.75) {
+                    const t = (phase - 0.35) / 0.40;
+                    pScale = 1.06 - (1.06 - 0.95) * t;
+                } else {
+                    const t = (phase - 0.75) / 0.25;
+                    pScale = 0.95 - (0.95 - 0.78) * t;
+                }
+
+                // 复刻 CSS @keyframes liveHeartFloatUp 的左右灵动摇摆倾角 (±11.5°)
+                const rotDeg = Math.sin(phase * Math.PI * 3 + i * 1.3) * 11.5;
+                const rotRad = (rotDeg * Math.PI) / 180;
+
+                // 透明度曲线：前 12% 渐显，中间保持高亮，后 26% 柔和渐隐
+                const alpha = phase < 0.12
+                    ? (phase / 0.12)
+                    : (phase > 0.74 ? Math.max(0, (1 - phase) / 0.26) : 0.98);
+
+                if (alpha <= 0.02) continue;
+
+                const cycleStep = Math.floor(totalCycleVal);
+                const pickToken = (i * 5 + cycleStep * 3) % (EXPORT_CHEER_EMOJIS.length + 2);
+                const isHeartToken = pickToken >= EXPORT_CHEER_EMOJIS.length;
+                const heartCol = pickToken === EXPORT_CHEER_EMOJIS.length ? '#ff5e97' : '#a855f7';
+                const tokenStr = isHeartToken ? heartCol : EXPORT_CHEER_EMOJIS[pickToken];
+                const sprite = getCachedCheerParticleSprite(tokenStr, isHeartToken, heartCol, heartSizePx, scaleRatioX, scaleRatioY);
+
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+                ctx.translate(curX, curY);
+                ctx.rotate(rotRad);
+                ctx.scale(pScale, pScale);
+                ctx.drawImage(sprite.canvas, -sprite.halfW, -sprite.halfH);
+                ctx.restore();
+            }
+        }
     };
 
-    // 初始化默认渲染一次直播间聊天列表（确保默认处于短视频状态，不进直播）
+    // ★ 问题四.2 & 问题五.1：直播间实时数字每次打开随机（在线 1000~200万，本场点赞 = 在线人数若干倍，观众头像3张随机换，主播昵称/送礼人名及头像去重随机 + Gemini Flash AI 生成海外华人昵称）
+    window.__randomizeLiveRoomSimulationOnBoot = function () {
+        const modSet = window.__userModifiedFieldSet || new Set();
+
+        // 1) 主播昵称 #live-disp-host-name
+        if (!modSet.has('in-live-host-name')) {
+            const hostNick = (typeof window.claimUniqueNickname === 'function')
+                ? window.claimUniqueNickname()
+                : '溫哥華小鹿';
+            applyLiveHostNameDisplay(hostNick);
+        }
+
+        // 2) 在线人数 #live-disp-viewers / #live-left-live-viewers (1000 ~ 200万) 与本场点赞 #live-disp-host-id (= 在线人数 2.2 ~ 6.5 倍)
+        let viewerNumVal = parseInt(inLiveViewers ? inLiveViewers.value : '102000', 10) || 102000;
+        if (!modSet.has('in-live-viewers-text') && !modSet.has('in-live-viewers')) {
+            const vGen = generateRandom1kTo2M();
+            viewerNumVal = vGen.numVal;
+            applyLiveViewersDisplay(vGen.dispTxt, vGen.numVal);
+        }
+        if (!modSet.has('in-live-host-id')) {
+            const mult = 2.2 + Math.random() * 4.3; // 本场点赞 = 在线人数 2.2~6.5 倍
+            const likesNum = Math.min(9990000, Math.max(2500, Math.round(viewerNumVal * mult)));
+            const likesTxt = formatLiveLikesNumberText(likesNum);
+            applyLiveHostLikesDisplay(likesTxt);
+        }
+
+        // 3) 右上角 3 张观众头像 #live-aud-avatars 随机更换（走 340+ 海外华人真人库去重）
+        if (typeof syncLiveAudienceAvatars === 'function') {
+            syncLiveAudienceAvatars(true);
+        }
+
+        // 4) 送礼人名 #live-gift-sender-name 与送礼真人头像随机更换
+        if (!modSet.has('in-live-gift-user')) {
+            const giftNick = (typeof window.claimUniqueNickname === 'function')
+                ? window.claimUniqueNickname()
+                : '洛杉磯老陳';
+            if (inLiveGiftUser) inLiveGiftUser.value = giftNick;
+            if (liveGiftSenderName) liveGiftSenderName.textContent = giftNick;
+            pickNextRealHumanGiftAvatar(giftNick, true);
+            applyLiveGiftBannerState(false, false);
+        }
+
+        // 5) 顶部动态轮播话题标签 #live-laya-brand-pill：若用户未手动编辑过，则每次加载随机选用一组热门轮播话题
+        if (!modSet.has('in-live-brand-tag')) {
+            const randGrp = liveBrandTopicGroupPresets[Math.floor(Math.random() * liveBrandTopicGroupPresets.length)].slice();
+            liveBrandTopicCursor = Math.floor(Math.random() * randGrp.length);
+            applyLiveBrandTagDisplay(randGrp.join(' | '), false);
+        }
+
+        // 6) 若公屏弹幕未被用户手动编辑过，每次打开会话自动合成 25 条全新的「长句真人风 + 85%+海外华人男性不重名 + 抖音29黄脸去重」直播弹幕
+        if (!modSet.has('in-live-danmaku-list') && inLiveDanmakuList) {
+            if (typeof window.__composeAuthenticLiveDanmakuBatch === 'function') {
+                const freshBatch = window.__composeAuthenticLiveDanmakuBatch({
+                    category: 'general',
+                    totalRows: getTargetAiDanmakuCount()
+                });
+                if (freshBatch && freshBatch.length > 0) {
+                    inLiveDanmakuList.value = freshBatch.join('\n');
+                    renderLiveChatBubbles(false);
+                }
+            }
+        }
+    };
+
+    // ★ 问题五.1（V62 升级）：复用内置 Gemini Flash AI 接口后台静默补充「85%+ 海外华人男性唯一昵称」，并对照历史已用库严格去重
+    const AI_NICK_WARMUP_TS_KEY = 'LAYA_AI_NICK_WARMUP_TS_V1';
+    async function requestGeminiOverseasNicknamesOnLoad() {
+        try {
+            let usedRaw = [];
+            try {
+                usedRaw = JSON.parse(localStorage.getItem(USED_NICKNAMES_STORAGE_KEY) || '[]');
+                if (!Array.isArray(usedRaw)) usedRaw = [];
+            } catch (_uErr) {
+                usedRaw = [];
+            }
+            const usedNormSetLocal = new Set(usedRaw.map(normalizeIdentityGuardKey));
+
+            try {
+                const cachedAi = JSON.parse(localStorage.getItem(AI_NICKNAMES_CACHE_KEY) || '[]');
+                if (Array.isArray(cachedAi)) {
+                    const unusedCached = cachedAi.filter(n => n && !usedNormSetLocal.has(normalizeIdentityGuardKey(n)) && !isLikelyFemaleNickname(n));
+                    if (unusedCached.length >= 16) return;
+                }
+            } catch (_cErr) {}
+
+            if (!isAiUnlimitedUnlocked) {
+                const lastWarmupTs = parseInt(localStorage.getItem(AI_NICK_WARMUP_TS_KEY) || '0', 10) || 0;
+                if (lastWarmupTs > 0 && (Date.now() - lastWarmupTs) < TEAM_AI_COOLDOWN_SEC * 1000) {
+                    return;
+                }
+            }
+            const passOk = verifyTeamAiPasscode(false);
+            if (!passOk) return;
+
+            const { apiKey } = getActiveLiveAiKeyAndUrl();
+            if (!apiKey || !/^(AIza|AQ\.)/i.test(apiKey)) return;
+
+            try { localStorage.setItem(AI_NICK_WARMUP_TS_KEY, String(Date.now())); } catch (_e) {}
+
+            const seed = Math.floor(10000 + Math.random() * 90000);
+            const recentUsedTail = usedRaw.slice(-45).join('、');
+            const prompt = `請生成 35 個完全不重複的「海外華人真實社交用戶風格」繁體中文暱稱（批次號：${seed}）。核心要求：1.【性別比例】至少 85%（30個以上）必須是海外華人男性用戶網名（涵蓋溫哥華/多倫多/洛杉磯/灣區/紐約/西雅圖/悉尼/墨爾本/吉隆坡/新加坡/台北/香港/東京/倫敦華人男性日常稱呼，如老陳、阿豪、凱哥、Jason、Marcus、工程師阿哲 等自然組合，請全新創作勿照抄示例），最多 15% 女性網名；2.每行一個暱稱，不要序號與標點解釋，長度 3~10 個字；3.【嚴禁與以下之前生成過的名字重複】：${recentUsedTail || '無'}。`;
+
+            const modelsToTry = [
+                { id: 'gemini-3.8-flash', genCfg: { thinkingConfig: { thinkingLevel: 'LOW' }, maxOutputTokens: 4096, temperature: 0.96 } },
+                { id: 'gemini-flash-latest', genCfg: { maxOutputTokens: 4096, temperature: 0.96 } },
+                { id: 'gemini-2.5-flash', genCfg: { maxOutputTokens: 4096, temperature: 0.96 } }
+            ];
+            let outTxt = '';
+            for (const mSpec of modelsToTry) {
+                try {
+                    const url = `https://generativelanguage.googleapis.com/v1beta/models/${mSpec.id}:generateContent?key=${encodeURIComponent(apiKey)}`;
+                    const res = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                            generationConfig: mSpec.genCfg
+                        })
+                    });
+                    if (res.ok) {
+                        const json = await res.json();
+                        const parts = json?.candidates?.[0]?.content?.parts || [];
+                        outTxt = parts.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('\n');
+                        if (outTxt.trim()) break;
+                    }
+                } catch (_err) {}
+            }
+            if (!outTxt) return;
+
+            const nicks = String(outTxt)
+                .split(/[\r\n,，、|]+/)
+                .map(s => s.replace(/^(\d+[\.、\)\s]+|[-•*]\s*)/, '').trim())
+                .filter(s => s.length >= 2 && s.length <= 12 && !/^(好的|以下|暱稱)/.test(s))
+                .filter(s => !isNicknameAlreadyUsed(s, usedNormSetLocal));
+
+            if (nicks.length >= 4) {
+                const uniqFresh = [];
+                const seenLocal = new Set();
+                nicks.forEach(n => {
+                    const k = normalizeIdentityGuardKey(n);
+                    if (!k || seenLocal.has(k)) return;
+                    seenLocal.add(k);
+                    uniqFresh.push(n);
+                    if (!NICKNAME_POOL.includes(n)) NICKNAME_POOL.unshift(n);
+                    if (isLikelyFemaleNickname(n)) {
+                        if (!OVERSEAS_FEMALE_NICKNAME_POOL.includes(n)) OVERSEAS_FEMALE_NICKNAME_POOL.unshift(n);
+                    } else {
+                        if (!OVERSEAS_MALE_NICKNAME_POOL.includes(n)) OVERSEAS_MALE_NICKNAME_POOL.unshift(n);
+                    }
+                    __crossDeviceClaimedNicknames.push(n);
+                });
+                try {
+                    localStorage.setItem(AI_NICKNAMES_CACHE_KEY, JSON.stringify(uniqFresh.slice(0, 60)));
+                } catch (e) {}
+            }
+        } catch (e) {
+            // AI 失败或离线时静默回退到本地海外华人男性大词库 + 动态合成器
+        }
+    }
+    setTimeout(() => {
+        if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(() => requestGeminiOverseasNicknamesOnLoad(), { timeout: 3000 });
+        } else {
+            requestGeminiOverseasNicknamesOnLoad();
+        }
+    }, 5000);
+
+    // 初始化清理旧版 8888 / 1000 缓存并同步所有直播间顶部数值
+    if (localStorage.getItem('LAYA_LIVE_V23_1K_2M_MIGRATED') !== '1') {
+        if (inLiveHostId && (inLiveHostId.value === '8888' || inLiveHostId.value === '1.8萬')) {
+            inLiveHostId.value = '25.6萬';
+        }
+        if (inLiveViewersText && (inLiveViewersText.value === '1000' || inLiveViewersText.value === '293')) {
+            inLiveViewersText.value = '10.2萬';
+        }
+        if (inLiveViewers && Number(inLiveViewers.value) <= 1000) {
+            inLiveViewers.value = '102000';
+        }
+        localStorage.setItem('LAYA_LIVE_V23_1K_2M_MIGRATED', '1');
+    }
+    // 自动将旧版逗号连在一行的弹幕缓存（如「前排！, 主播好漂亮, 這首歌絕了...」）拆分为每行一条，并同步礼物图标与真人头像
+    normalizeLiveDanmakuTextarea(true);
+    ['btn-save-img', 'btn-save-vid', 'btn-screenshot', 'btn-export-video'].forEach(expBtnId => {
+        const expBtn = document.getElementById(expBtnId);
+        if (expBtn) {
+            expBtn.addEventListener('click', () => {
+                syncLiveZoomEditingUI(false);
+            }, true);
+        }
+    });
+    setTimeout(() => {
+        if (localStorage.getItem('LAYA_LIVE_V24_CLEAN_BADGE_MIGRATED') !== '1') {
+            if (swLiveDmRowHeart) swLiveDmRowHeart.checked = false;
+            localStorage.setItem('LAYA_LIVE_V24_CLEAN_BADGE_MIGRATED', '1');
+        }
+        // V25/V26/V27 迁移：默认强制开启公屏弹幕平滑自动滚动与礼物弹窗自动轮播跳动，无论是否上传视频打开直播间即全自动运行
+        if (swLiveAutoRollDm) swLiveAutoRollDm.checked = true;
+        if (swLiveAutoCycleGift) swLiveAutoCycleGift.checked = true;
+        if (localStorage.getItem('LAYA_LIVE_V27_AUTO_GIFT_SYNC_MIGRATED') !== '1') {
+            if (swLiveAutoRollDm) swLiveAutoRollDm.checked = true;
+            if (swLiveAutoCycleGift) swLiveAutoCycleGift.checked = true;
+            localStorage.setItem('LAYA_LIVE_V27_AUTO_GIFT_SYNC_MIGRATED', '1');
+            saveAllToStorage();
+        }
+        if (localStorage.getItem('LAYA_LIVE_V26_NOBADGE_JOIN_MIGRATED') !== '1') {
+            localStorage.setItem('LAYA_LIVE_TEAM_PASS_OK', TEAM_AI_PASSCODE);
+            if (inLiveAiGasUrl && !inLiveAiGasUrl.value.trim()) {
+                inLiveAiGasUrl.value = TEAM_AI_PASSCODE;
+            }
+            if (inLiveDanmakuList) {
+                const curTxt = inLiveDanmakuList.value || '';
+                // 若旧缓存还是旧版默认文案或没有任何「來了」进场行，自动升级为新版含「名字：文案」与「名字 來了」的自然混排预设
+                if (!curTxt.trim() || (curTxt.includes('微醺小貓：主播今天狀態太好了吧') && !curTxt.includes('來了'))) {
+                    inLiveDanmakuList.value = defaultLiveChatLines.join('\n');
+                }
+            }
+            localStorage.setItem('LAYA_LIVE_V25_FLASH38_MIGRATED', '1');
+            localStorage.setItem('LAYA_LIVE_V26_NOBADGE_JOIN_MIGRATED', '1');
+            saveAllToStorage();
+        } else if (inLiveAiGasUrl && !inLiveAiGasUrl.value.trim()) {
+            inLiveAiGasUrl.value = TEAM_AI_PASSCODE;
+        }
+        const liveMiniLogoEl = document.getElementById('live-laya-mini-logo');
+        if (liveMiniLogoEl) {
+            liveMiniLogoEl.src = getActiveLogoSrc('Laya2.png');
+        }
+        normalizeLiveDanmakuTextarea(true);
+        if (inLiveGiftName && inLiveGiftIcon) {
+            const matchedIco = inferGiftIconFromName(inLiveGiftName.value);
+            if (matchedIco) inLiveGiftIcon.value = matchedIco;
+        }
+        applyLiveDmScaleAndArea(false);
+        applyLiveWelcomeDisplay(inLiveWelcomeTxt ? inLiveWelcomeTxt.value : '');
+        applyLiveNoticeDisplay(inLiveNoticeTxt ? inLiveNoticeTxt.value : '');
+        applyLiveGiftBannerState(false, !liveGiftSenderAv || liveGiftSenderAv.dataset.hasRealHumanAv !== 'true');
+        renderLiveChatBubbles(false);
+        restartLiveChatRollTimer();
+        restartLiveHeartTimer();
+        restartLiveGiftAutoCycleTimer();
+    }, 140);
+
+    applyLiveHostNameDisplay(inLiveHostName ? inLiveHostName.value : '溫哥華小鹿');
+    applyLiveHostLikesDisplay((inLiveHostId && inLiveHostId.value !== '8888') ? inLiveHostId.value : '25.6萬');
+    applyLiveViewersDisplay((inLiveViewersText && inLiveViewersText.value !== '1000') ? inLiveViewersText.value : '10.2萬', null);
+    applyLiveBrandTagDisplay(inLiveBrandTag ? inLiveBrandTag.value : 'SuSu 精選 | 獨家未刪減 | 今晚9點開播 | 新人必看 | 限時福利');
+    applyLiveSquareTagDisplay(inLiveSquareTag ? inLiveSquareTag.value : '直播廣場');
+    applyLiveWelcomeDisplay(inLiveWelcomeTxt ? inLiveWelcomeTxt.value : '');
+    applyLiveNoticeDisplay(inLiveNoticeTxt ? inLiveNoticeTxt.value : '');
+    applyLiveGiftBannerState(false, true);
     renderLiveChatBubbles(false);
-    exitLayaLiveRoom(false);
+    renderLiveJoinTicker(false);
+    let shouldStayInLiveOnBoot = false;
+    try {
+        const rawSavedBoot = localStorage.getItem(STORAGE_KEY);
+        if (rawSavedBoot) {
+            const parsedBoot = JSON.parse(rawSavedBoot);
+            shouldStayInLiveOnBoot = !!(parsedBoot && parsedBoot.liveRoomOpen && parsedBoot.viewportMode === 'mode-mobile-port');
+        }
+    } catch (e) {}
+    if (!shouldStayInLiveOnBoot) {
+        exitLayaLiveRoom(false);
+    }
+
+    /* ==========================================================================
+       ★ 全局素材画面最大化自适应 + 放大镜 & 拖动查看控制器 (支持全部 4 种画幅)
+         - 自动最大化：无论在电脑网页/手机横屏/手机竖屏社区/竖屏全屏观看，在不遮挡顶部栏与底部视频时间轴的前提下自动等比最大化撑满舞台
+         - 鼠标滚轮：在空白区域或画面上滚动滚轮即可放大/缩小 (50% ~ 350%)，并默认自动开启拖动查看模式
+         - 键盘 M 键 / ✋ 拖动(M) 按钮：随时切换拖动查看模式的开启/关闭
+         - ↺ 重置按键：一键还原 100% 默认最大化尺寸与居中位置
+       ========================================================================== */
+    (function initGlobalStageMagnifier() {
+        const workspaceEl = document.getElementById('left-workspace') || document.querySelector('.workspace');
+        const stageEl = document.getElementById('player-stage') || document.querySelector('.player-stage');
+        const boxEl = document.getElementById('render-target');
+        const trimmerEl = document.getElementById('jy-trimmer-panel');
+        if (!stageEl || !boxEl) return;
+
+        // 自愈防护：若本地缓存曾导致 render-target 丢失画幅类名（出现 undefined），立即恢复为当前激活标签的画幅
+        const VALID_MODES = ['mode-pc', 'mode-mobile-land', 'mode-mobile-port', 'mode-dy-land'];
+        function ensureValidModeClass() {
+            const hasValid = VALID_MODES.some(m => boxEl.classList.contains(m));
+            if (!hasValid) {
+                boxEl.classList.remove('undefined', 'null');
+                const activeTab = document.querySelector('.viewport-tabs .tab-btn.active[data-mode]');
+                const fallbackMode = (activeTab && activeTab.dataset.mode) || (window.PlayerEngine && VALID_MODES.includes(window.PlayerEngine.currentMode) ? window.PlayerEngine.currentMode : 'mode-pc');
+                boxEl.classList.add(fallbackMode);
+                if (window.PlayerEngine) window.PlayerEngine.currentMode = fallbackMode;
+            }
+        }
+        ensureValidModeClass();
+
+        const btnStageMagToggle = document.getElementById('btn-stage-mag-toggle');
+        const btnStageZoomOut = document.getElementById('btn-stage-zoom-out');
+        const inStageZoomSlider = document.getElementById('in-stage-zoom-slider');
+        const txtStageZoomPct = document.getElementById('txt-stage-zoom-pct');
+        const btnStageZoomIn = document.getElementById('btn-stage-zoom-in');
+        const btnStagePanToggle = document.getElementById('btn-stage-pan-toggle');
+        const txtStagePanBtn = document.getElementById('txt-stage-pan-btn');
+        const btnStageZoomReset = document.getElementById('btn-stage-zoom-reset');
+        const stagePanHintPill = document.getElementById('stage-pan-hint-pill');
+
+        const btnTopStageMag = document.getElementById('btn-top-stage-mag');
+        const txtTopStageZoom = document.getElementById('txt-top-stage-zoom');
+        const btnTopStagePan = document.getElementById('btn-top-stage-pan');
+        const btnTopStageReset = document.getElementById('btn-top-stage-reset');
+
+        let stageFitScale = 1;
+        let stageZoomPct = 100;
+        let stagePanX = 0;
+        let stagePanY = 0;
+        let isStagePanMode = false;
+        let userLockedPanOff = false; // 当用户手动按 M 或点按钮关闭拖动模式时记录，直到再次在空白处滚轮或再次按 M
+
+        let isDraggingStage = false;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let dragOriginPanX = 0;
+        let dragOriginPanY = 0;
+        let didMoveDuringDrag = false;
+        let suppressClickUntil = 0;
+        let wheelZoomTimer = null;
+
+        function isEditableInputFocused(target) {
+            const el = target || document.activeElement;
+            if (!el) return false;
+            const tag = (el.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+                const inputType = (el.type || '').toLowerCase();
+                if (tag === 'INPUT' && (inputType === 'range' || inputType === 'checkbox' || inputType === 'button')) {
+                    return false;
+                }
+                return true;
+            }
+            return !!el.isContentEditable;
+        }
+
+        // 计算四端画面在当前舞台可用空间内的等比最大化倍率（不与其他元素重叠，底部有时间轴时自动留出空间并向上居中）
+        const sidebarEl = document.querySelector('.sidebar');
+        if (sidebarEl) {
+            sidebarEl.style.width = 'clamp(540px, 37vw, 680px)';
+            sidebarEl.style.padding = '14px 16px 55vh 16px';
+        }
+
+        // ★ 顶部「↺ 重置」旁与左下放大镜「↺ 重置」旁的「📐 独立取景框」按钮双向联动
+        const btnTopCropWindow = document.getElementById('btn-top-crop-window');
+        const btnStageCropWindow = document.getElementById('btn-stage-crop-window');
+        const swCropWindowEl = document.getElementById('sw-crop-window');
+        const cropWinEl = document.getElementById('crop-inspector-window');
+        const btnCloseCropWinEl = document.getElementById('btn-close-crop-window');
+
+        function syncCropWindowButtonsUI() {
+            const isOpen = !!(swCropWindowEl && swCropWindowEl.checked) || !!(cropWinEl && cropWinEl.style.display !== 'none' && cropWinEl.style.display !== '');
+            if (btnTopCropWindow) btnTopCropWindow.classList.toggle('is-active', isOpen);
+            if (btnStageCropWindow) btnStageCropWindow.classList.toggle('is-active', isOpen);
+        }
+
+        function toggleCropInspectorWindowFromStage(e) {
+            if (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            if (!swCropWindowEl) return;
+            swCropWindowEl.checked = !swCropWindowEl.checked;
+            swCropWindowEl.dispatchEvent(new Event('change'));
+            syncCropWindowButtonsUI();
+            if (typeof window.showToast === 'function') {
+                window.showToast(swCropWindowEl.checked ? '📐 已开启独立取景框（支持绿框拖拽构图与滚轮缩放）' : '📐 已关闭独立取景框');
+            }
+        }
+
+        if (btnTopCropWindow) btnTopCropWindow.addEventListener('click', toggleCropInspectorWindowFromStage);
+        if (btnStageCropWindow) btnStageCropWindow.addEventListener('click', toggleCropInspectorWindowFromStage);
+        if (swCropWindowEl) swCropWindowEl.addEventListener('change', syncCropWindowButtonsUI);
+        if (btnCloseCropWinEl) btnCloseCropWinEl.addEventListener('click', () => setTimeout(syncCropWindowButtonsUI, 20));
+        setTimeout(syncCropWindowButtonsUI, 80);
+
+        const stageVolRailEl = document.getElementById('stage-volume-rail-wrap');
+
+        function syncStageVolumeRailPosition() {
+            if (!stageVolRailEl || !stageEl || !boxEl) return;
+            if (stageVolRailEl.classList.contains('is-export-hidden')) return;
+            const stageRect = stageEl.getBoundingClientRect();
+            const boxRect = boxEl.getBoundingClientRect();
+            if (!stageRect.width || !stageRect.height || !boxRect.width || !boxRect.height) return;
+            const stageW = stageRect.width;
+            const stageH = stageRect.height;
+            // 紧贴视频画面右侧外缘 4px（普段 4px 细条距视频右缘约 22px，鼠标碰触展开 38px 胶囊时恰贴视频右缘不遮挡画面）
+            const idealLeft = Math.round(boxRect.right - stageRect.left + 4);
+            const clampedLeft = Math.min(Math.max(8, idealLeft), Math.max(8, stageW - 44));
+            const idealCenterY = Math.round((boxRect.top - stageRect.top) + (boxRect.height / 2));
+            const clampedTop = Math.min(Math.max(102, idealCenterY), Math.max(102, stageH - 102));
+            stageVolRailEl.style.right = 'auto';
+            stageVolRailEl.style.left = `${clampedLeft}px`;
+            stageVolRailEl.style.top = `${clampedTop}px`;
+        }
+        window.syncStageVolumeRailPosition = syncStageVolumeRailPosition;
+
+        function applyBoxTransformNow() {
+            if (boxEl.classList.contains('stage-mag-export-suspend')) {
+                boxEl.style.transform = 'none';
+                return;
+            }
+            const zoomScale = Math.round(stageZoomPct) / 100;
+            const totalScale = Number((stageFitScale * zoomScale).toFixed(4));
+            boxEl.style.transformOrigin = 'center center';
+            boxEl.style.transform = `translate3d(${Math.round(stagePanX)}px, ${Math.round(stagePanY)}px, 0px) scale(${totalScale})`;
+            syncStageVolumeRailPosition();
+        }
+
+        function updateStageFitScale() {
+            ensureValidModeClass();
+            if (boxEl.parentElement && boxEl.parentElement.id === 'preview-stage-wrap') {
+                stageFitScale = 1;
+                boxEl.style.setProperty('--stage-fit-scale', '1');
+                applyBoxTransformNow();
+                return;
+            }
+            const stageW = stageEl.clientWidth || Math.max(600, (window.innerWidth || 1440) - 540);
+            const stageH = stageEl.clientHeight || Math.max(620, (window.innerHeight || 920) - 104);
+            const baseW = boxEl.offsetWidth || (boxEl.classList.contains('mode-mobile-port') ? 366 : 1040);
+            const baseH = boxEl.offsetHeight || (boxEl.classList.contains('mode-mobile-port') ? 650 : 585);
+            if (baseW <= 0 || baseH <= 0) return;
+
+            // 预留右侧音量调节细条空间，确保 16:9 横屏与 9:16 竖屏下视频右侧均能完整容纳伸缩音量条
+            const padX = 56;
+            const padY = 6;
+            const availW = Math.max(180, stageW - padX);
+            const availH = Math.max(180, stageH - padY);
+            const nextFit = Math.max(0.45, Math.min(2.6, Math.min(availW / baseW, availH / baseH)));
+            stageFitScale = Number(nextFit.toFixed(4));
+            boxEl.style.setProperty('--stage-fit-scale', String(stageFitScale));
+            applyBoxTransformNow();
+        }
+        window.updateStageFitScale = updateStageFitScale;
+
+        function syncStageMagnifierUI() {
+            ensureValidModeClass();
+            const roundedPct = Math.round(stageZoomPct);
+            const scaleVal = roundedPct / 100;
+            boxEl.style.setProperty('--stage-zoom-scale', String(scaleVal));
+            boxEl.style.setProperty('--stage-pan-x', `${Math.round(stagePanX)}px`);
+            boxEl.style.setProperty('--stage-pan-y', `${Math.round(stagePanY)}px`);
+            applyBoxTransformNow();
+
+            if (inStageZoomSlider) inStageZoomSlider.value = String(roundedPct);
+            if (txtStageZoomPct) txtStageZoomPct.textContent = `${roundedPct}%`;
+            if (txtTopStageZoom) txtTopStageZoom.textContent = `${roundedPct}%`;
+
+            const isModified = roundedPct !== 100 || Math.abs(stagePanX) > 1 || Math.abs(stagePanY) > 1;
+            if (btnStageMagToggle) btnStageMagToggle.classList.toggle('is-active', isModified);
+            if (btnTopStageMag) btnTopStageMag.classList.toggle('is-active', isModified);
+
+            stageEl.classList.toggle('is-stage-pan-mode', isStagePanMode);
+            if (btnStagePanToggle) btnStagePanToggle.classList.toggle('is-active', isStagePanMode);
+            if (btnTopStagePan) btnTopStagePan.classList.toggle('is-active', isStagePanMode);
+            if (txtStagePanBtn) txtStagePanBtn.textContent = isStagePanMode ? '✋ 拖动中 (M)' : '✋ 拖动 (M)';
+            if (btnTopStagePan) btnTopStagePan.textContent = isStagePanMode ? '✋ 拖动中(M)' : '✋ 拖动(M)';
+            if (stagePanHintPill) stagePanHintPill.style.display = isStagePanMode ? 'block' : 'none';
+        }
+
+        function setStageZoom(nextPct, clientX, clientY, fromWheel, autoEnablePan = false) {
+            const clamped = Math.max(50, Math.min(350, Math.round(Number(nextPct) || 100)));
+            const oldScale = stageZoomPct / 100;
+            const newScale = clamped / 100;
+
+            if (typeof clientX === 'number' && typeof clientY === 'number' && oldScale > 0 && clamped !== stageZoomPct) {
+                const stRect = stageEl.getBoundingClientRect();
+                const cx = stRect.left + stRect.width / 2;
+                const cy = stRect.top + stRect.height / 2;
+                const dx = clientX - cx;
+                const dy = clientY - cy;
+                const ratio = newScale / oldScale;
+                stagePanX = dx - (dx - stagePanX) * ratio;
+                stagePanY = dy - (dy - stagePanY) * ratio;
+            }
+
+            stageZoomPct = clamped;
+            if (stageZoomPct === 100 && Math.abs(stagePanX) < 16 && Math.abs(stagePanY) < 16) {
+                stagePanX = 0;
+                stagePanY = 0;
+            }
+
+            // 仅当用户显式开启拖动模式（点 ✋ 拖动(M) 或按 M 键）时才拦截内部点击，缩放时不自动锁死内部按钮与进度条交互
+            if (autoEnablePan && !userLockedPanOff) {
+                isStagePanMode = true;
+            }
+
+            if (fromWheel) {
+                stageEl.classList.add('is-stage-wheel-zooming');
+                if (wheelZoomTimer) clearTimeout(wheelZoomTimer);
+                wheelZoomTimer = setTimeout(() => {
+                    stageEl.classList.remove('is-stage-wheel-zooming');
+                }, 150);
+            }
+
+            syncStageMagnifierUI();
+        }
+
+        const stageMagBarEl = document.getElementById('stage-magnifier-bar');
+        let magPopoverAutoHideTimer = null;
+
+        function setMagPopoverOpen(open) {
+            if (!stageMagBarEl) return;
+            stageMagBarEl.classList.toggle('is-popover-open', !!open);
+            if (!open && magPopoverAutoHideTimer) {
+                clearTimeout(magPopoverAutoHideTimer);
+                magPopoverAutoHideTimer = null;
+            }
+        }
+
+        function resetStageMagnifier(showTip = true) {
+            stageZoomPct = 100;
+            stagePanX = 0;
+            stagePanY = 0;
+            isStagePanMode = false;
+            userLockedPanOff = false;
+            isDraggingStage = false;
+            setMagPopoverOpen(false);
+            stageEl.classList.remove('is-stage-panning', 'is-stage-wheel-zooming', 'is-stage-pan-mode');
+            updateStageFitScale();
+            syncStageMagnifierUI();
+            if (showTip && typeof window.showToast === 'function') {
+                window.showToast('↺ 素材画面已重置为 100% 最大化默认尺寸并恢复居中');
+            }
+        }
+
+        function toggleStagePanMode(forceState, showTip = true) {
+            isStagePanMode = typeof forceState === 'boolean' ? forceState : !isStagePanMode;
+            userLockedPanOff = !isStagePanMode;
+            if (!isStagePanMode) {
+                isDraggingStage = false;
+                stageEl.classList.remove('is-stage-panning');
+            }
+            syncStageMagnifierUI();
+            if (showTip && typeof window.showToast === 'function') {
+                window.showToast(isStagePanMode
+                    ? '✋ 已开启拖动查看模式（按住鼠标左键任意拖动画面，滚轮放大缩小，按 M 键或点此按钮可退出拖动）'
+                    : '✋ 已关闭拖动查看模式（滚轮仍可放大缩小，按 M 键可再次开启拖动）');
+            }
+        }
+
+        function quickToggleMagnifier() {
+            if (stageZoomPct === 100 && Math.abs(stagePanX) < 2 && Math.abs(stagePanY) < 2) {
+                setStageZoom(150, undefined, undefined, false, false);
+                if (typeof window.showToast === 'function') {
+                    window.showToast('🔍 已放大至 150%（画面内按钮与进度条仍可直接操作；按住黑底空白处或按 M 键可拖动画面）');
+                }
+            } else {
+                resetStageMagnifier(true);
+            }
+        }
+
+        // 1. 按钮与滑块事件绑定（顶部 🔍 放大镜按钮改为打开/收起轻量缩放浮窗，绝不常驻遮挡 16:9 画面）
+        if (btnStageMagToggle) btnStageMagToggle.addEventListener('click', (e) => { e.stopPropagation(); quickToggleMagnifier(); });
+        if (btnTopStageMag) {
+            btnTopStageMag.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (!stageMagBarEl) {
+                    quickToggleMagnifier();
+                    return;
+                }
+                const nextOpen = !stageMagBarEl.classList.contains('is-popover-open');
+                setMagPopoverOpen(nextOpen);
+            });
+            btnTopStageMag.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+                quickToggleMagnifier();
+            });
+        }
+        document.addEventListener('mousedown', (e) => {
+            if (!stageMagBarEl || !stageMagBarEl.classList.contains('is-popover-open')) return;
+            if (stageMagBarEl.contains(e.target) || (btnTopStageMag && btnTopStageMag.contains(e.target))) return;
+            setMagPopoverOpen(false);
+        });
+
+        if (btnStageZoomIn) {
+            btnStageZoomIn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                setStageZoom(stageZoomPct + 20, undefined, undefined, false, false);
+            });
+        }
+        if (btnStageZoomOut) {
+            btnStageZoomOut.addEventListener('click', (e) => {
+                e.stopPropagation();
+                setStageZoom(stageZoomPct - 20, undefined, undefined, false, false);
+            });
+        }
+        if (inStageZoomSlider) {
+            inStageZoomSlider.addEventListener('input', () => {
+                setStageZoom(Number(inStageZoomSlider.value) || 100, undefined, undefined, true, false);
+            });
+        }
+        if (txtStageZoomPct) {
+            txtStageZoomPct.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const presets = [100, 150, 200, 250];
+                const nextIdx = (presets.indexOf(Math.round(stageZoomPct)) + 1) % presets.length;
+                setStageZoom(presets[nextIdx], undefined, undefined, false, false);
+            });
+        }
+        if (btnStagePanToggle) {
+            btnStagePanToggle.addEventListener('click', (e) => { e.stopPropagation(); toggleStagePanMode(undefined, true); });
+        }
+        if (btnTopStagePan) {
+            btnTopStagePan.addEventListener('click', (e) => { e.stopPropagation(); toggleStagePanMode(undefined, true); });
+        }
+        if (btnStageZoomReset) {
+            btnStageZoomReset.addEventListener('click', (e) => { e.stopPropagation(); resetStageMagnifier(true); });
+        }
+        if (btnTopStageReset) {
+            btnTopStageReset.addEventListener('click', (e) => { e.stopPropagation(); resetStageMagnifier(true); });
+        }
+
+        const btnGlobalResetEl = document.getElementById('btn-global-reset');
+        if (btnGlobalResetEl) {
+            btnGlobalResetEl.addEventListener('click', () => resetStageMagnifier(false));
+        }
+
+        // 2. 鼠标滚轮放大/缩小整个素材画面：排除内部弹幕、直播间公屏/礼物区、评论列表以及画面右侧音量调节条自身的滚轮操作
+        const wheelTargetEl = workspaceEl || stageEl;
+        wheelTargetEl.addEventListener('wheel', (e) => {
+            if (e.target && e.target.closest && (e.target.closest('.viewport-tabs') || e.target.closest('#jy-trimmer-panel') || e.target.closest('#crop-inspector-window') || e.target.closest('#stage-volume-rail-wrap'))) {
+                return;
+            }
+            const isOverEmptyArea = !boxEl.contains(e.target);
+            if (!isOverEmptyArea && !isStagePanMode && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (e.target && e.target.closest && e.target.closest('.danmaku-item, #dy-comment-list, .live-bottom-section, #live-chat-scroll-box, #live-gift-combo-banner')) {
+                    return;
+                }
+            }
+            e.preventDefault();
+            const delta = e.deltaY < 0 ? 15 : -15;
+            setStageZoom(stageZoomPct + delta, e.clientX, e.clientY, true, false);
+        }, { passive: false });
+
+        // 3. 键盘 M 键一键切换拖动查看模式（开启/关闭）
+        window.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (isEditableInputFocused(e.target)) return;
+            if (e.key === 'm' || e.key === 'M' || e.code === 'KeyM') {
+                if (e.repeat) return;
+                e.preventDefault();
+                toggleStagePanMode(!isStagePanMode, true);
+            }
+        });
+
+        // 4. 鼠标拖拽平移整个素材画面（在拖动查看模式开启时、或在空白区域按住左键拖拽时、或按鼠标中键时均生效；排除画面右侧音量调节条）
+        stageEl.addEventListener('mousedown', (e) => {
+            if (e.target && e.target.closest && (e.target.closest('#stage-magnifier-bar') || e.target.closest('#crop-inspector-window') || e.target.closest('#stage-volume-rail-wrap'))) return;
+            const isOverEmptyStage = !boxEl.contains(e.target);
+            const canPanNow = isStagePanMode || e.button === 1 || (e.button === 0 && isOverEmptyStage);
+            if (!canPanNow) return;
+            if (e.button !== 0 && e.button !== 1) return;
+
+            isDraggingStage = true;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            dragOriginPanX = stagePanX;
+            dragOriginPanY = stagePanY;
+            didMoveDuringDrag = false;
+            stageEl.classList.add('is-stage-panning');
+            e.preventDefault();
+            e.stopPropagation();
+        }, true);
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDraggingStage) return;
+            const dx = e.clientX - dragStartX;
+            const dy = e.clientY - dragStartY;
+            if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+                didMoveDuringDrag = true;
+            }
+            stagePanX = dragOriginPanX + dx;
+            stagePanY = dragOriginPanY + dy;
+            syncStageMagnifierUI();
+        }, { passive: true });
+
+        window.addEventListener('mouseup', () => {
+            if (!isDraggingStage) return;
+            isDraggingStage = false;
+            stageEl.classList.remove('is-stage-panning');
+            if (didMoveDuringDrag || isStagePanMode) {
+                suppressClickUntil = performance.now() + 200;
+            }
+        });
+
+        // 在拖动查看模式下或刚拖拽完画面时，拦截内部点击与双击，防止误触暂停视频或弹出上传框（放行放大镜与右侧音量条）
+        ['click', 'dblclick'].forEach(evtName => {
+            stageEl.addEventListener(evtName, (e) => {
+                if (e.target && e.target.closest && (e.target.closest('#stage-magnifier-bar') || e.target.closest('#stage-volume-rail-wrap'))) return;
+                if (isStagePanMode || performance.now() < suppressClickUntil) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                }
+            }, true);
+        });
+
+        // 5. 监听舞台尺寸变化、窗口缩放与底部视频时间轴显隐，实时保持画面最大化且不与其他元素重叠
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(() => {
+                updateStageFitScale();
+                requestAnimationFrame(syncStageVolumeRailPosition);
+            });
+            ro.observe(stageEl);
+            if (workspaceEl) ro.observe(workspaceEl);
+            ro.observe(boxEl);
+        } else {
+            window.addEventListener('resize', updateStageFitScale);
+        }
+
+        if (typeof MutationObserver !== 'undefined') {
+            const mo = new MutationObserver(() => {
+                updateStageFitScale();
+                requestAnimationFrame(syncStageVolumeRailPosition);
+            });
+            mo.observe(boxEl, { attributes: true, attributeFilter: ['class'] });
+            if (trimmerEl) {
+                mo.observe(trimmerEl, { attributes: true, attributeFilter: ['style', 'class'] });
+            }
+        }
+
+        // 6. 截图与录屏导出时的无损暂挂/恢复钩子（确保导出的截图与 MP4 视频永远 100% 原始满画幅无偏移，且隐藏舞台右侧音量条）
+        window.suspendStageMagnifierForExport = function () {
+            if (stageVolRailEl) stageVolRailEl.classList.add('is-export-hidden');
+            boxEl.classList.add('stage-mag-export-suspend');
+            boxEl.style.transform = 'none';
+            void boxEl.offsetWidth;
+        };
+        window.restoreStageMagnifierAfterExport = function () {
+            boxEl.classList.remove('stage-mag-export-suspend');
+            if (stageVolRailEl) stageVolRailEl.classList.remove('is-export-hidden');
+            updateStageFitScale();
+            syncStageMagnifierUI();
+            requestAnimationFrame(syncStageVolumeRailPosition);
+        };
+        window.resetStageMagnifier = resetStageMagnifier;
+
+        updateStageFitScale();
+        syncStageMagnifierUI();
+        setTimeout(() => {
+            updateStageFitScale();
+            syncStageMagnifierUI();
+            syncStageVolumeRailPosition();
+        }, 120);
+    })();
+
+    /* ==========================================================================
+       ★ 全画面点击即定位引擎：点击左侧预览屏幕任意元素/区域，右侧编辑栏立即切换对应板块、
+         自动滑动置顶到要修改的具体输入框/区块并闪烁高亮（无需人工逐个上下翻找）
+       ========================================================================== */
+    (function initScreenClickToSidebarLocator() {
+        const boxEl = document.getElementById('render-target');
+        const stageEl = document.getElementById('player-stage');
+        if (!boxEl || typeof window.locateSidebarControl !== 'function') return;
+
+        boxEl.addEventListener('click', (e) => {
+            if (window.__isRestoringStorage) return;
+            if (stageEl && (stageEl.classList.contains('is-stage-pan-mode') || stageEl.classList.contains('is-stage-panning'))) return;
+            const t = e.target;
+            if (!t || !t.closest) return;
+
+            // 忽略画布内双击原地编辑条与三端状态栏 Laya 小图标（小图标本身已自带单击换样式 + 自动定位）
+            if (t.closest('.live-row-inline-editor, #dy-sb-laya-wrap, #m-sb-laya-wrap, #dyl-sb-laya-wrap')) return;
+
+            const locate = (tab, cardId, targetSelector, highlightSelector, extra = {}) => {
+                window.locateSidebarControl({
+                    tab,
+                    cardId,
+                    targetSelector,
+                    highlightSelector: highlightSelector || undefined,
+                    ...extra
+                });
+            };
+
+            // ------------------------------------------------------------------
+            // 0. 全局通用层：智能字幕覆层 & 跑马灯弹幕层
+            // ------------------------------------------------------------------
+            if (t.closest('#dyl-wrap-subtitle, #dy-disp-box-sub')) {
+                locate('dy', 'card-dy-subtitle', '#sub-cue-list', '#card-dy-subtitle', { expandSubtitleStudio: true });
+                return;
+            }
+            if (t.closest('#danmaku-container, .danmaku-item')) {
+                locate('dm', 'card-dm-studio', '#danmaku-track-list', '#card-dm-studio');
+                return;
+            }
+
+            // ------------------------------------------------------------------
+            // 1. 手机竖屏社区模式 (mode-mobile-port)
+            // ------------------------------------------------------------------
+            if (boxEl.classList.contains('mode-mobile-port')) {
+                // 1A. 点击顶部导航栏中的「直播」标签
+                const navTabEl = t.closest('#laya-app-nav-tabs .laya-app-nav-item, .laya-nav-tabs > span, .dy-nav-tabs > span');
+                if (navTabEl) {
+                    const navTxt = (navTabEl.textContent || '').trim();
+                    if (navTxt.includes('直播')) {
+                        locate('dy', 'card-dy-live-settings', '#card-dy-live-settings', '#card-dy-live-settings');
+                        return;
+                    }
+                    locate('dy', 'card-dy-skin', '#sel-mobile-skin');
+                    return;
+                }
+
+                // 1B. 处于直播间内页 (dy-live-open) 时点击直播间各区域
+                if (boxEl.classList.contains('dy-live-open') && t.closest('#laya-live-room-overlay')) {
+                    if (t.closest('#live-btn-exit-top')) return;
+
+                    // 主播头像 / 主播昵称
+                    if (t.closest('#live-host-avatar-wrap, #live-host-name-row, #live-disp-host-name')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-host-name');
+                        return;
+                    }
+                    // 本场点赞
+                    if (t.closest('#live-host-id-row, #live-disp-host-id')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-host-id');
+                        return;
+                    }
+                    // 关注按钮
+                    if (t.closest('#live-btn-follow')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-follow-color');
+                        return;
+                    }
+                    // 右上角 3 位观众头像
+                    if (t.closest('#live-aud-avatars')) {
+                        locate('dy', 'card-dy-live-settings', '#sel-live-aud-avatar-mode');
+                        return;
+                    }
+                    // 右上角在线人数 / 第二行红色 LIVE 在线人数
+                    if (t.closest('#live-viewer-pill-top, #live-left-live-pill')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-viewers-text');
+                        return;
+                    }
+                    // Laya 精选品牌胶囊
+                    if (t.closest('#live-laya-brand-pill')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-brand-tag');
+                        return;
+                    }
+                    // 直播广场胶囊
+                    if (t.closest('#live-sub-square-pill')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-square-tag');
+                        return;
+                    }
+                    // 公屏顶部绿色系统提示语
+                    if (t.closest('#live-sys-notice')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-notice-txt', '#live-cfg-box-welcome');
+                        return;
+                    }
+                    // 公屏顶部直播间欢迎语
+                    if (t.closest('#live-room-welcome')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-welcome-txt', '#live-cfg-box-welcome');
+                        return;
+                    }
+                    // 紫色礼物进场小弹窗 / 底部黄色礼物盒按钮
+                    if (t.closest('#live-gift-combo-banner, .live-gift-combo-slot, #live-bot-btn-gift')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-gift-user', '#live-cfg-box-gift');
+                        return;
+                    }
+                    // 画布弹幕精修小工具栏
+                    if (t.closest('#live-dm-edit-toolbar')) {
+                        if (t.closest('#btn-live-canvas-spd-down, #btn-live-canvas-spd-up, #txt-live-canvas-spd')) {
+                            locate('dy', 'card-dy-live-settings', '#in-live-dm-speed');
+                        } else if (t.closest('#btn-live-canvas-ai-dm')) {
+                            locate('dy', 'card-dy-live-settings', '#in-live-danmaku-list', '#live-cfg-box-danmaku');
+                        } else {
+                            locate('dy', 'card-dy-live-settings', '#in-live-dm-scale');
+                        }
+                        return;
+                    }
+                    // 公屏滚动弹幕列表 / 底部进场提示 / 底部「說點什麼...」输入框
+                    if (t.closest('#live-chat-list, .live-chat-bubble, #live-join-ticker-row, .live-input-pill, #live-chat-input, #live-bot-btn-emoji')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-danmaku-list', '#live-cfg-box-danmaku');
+                        return;
+                    }
+                    // 右侧飘心区 / 底部粉色爱心按钮
+                    if (t.closest('#live-floating-hearts, #live-bot-btn-like')) {
+                        locate('dy', 'card-dy-live-settings', '#in-live-heart-density');
+                        return;
+                    }
+                    // 点击直播间其他区域默认置顶【🔴 直播间专属设置】
+                    locate('dy', 'card-dy-live-settings', '#card-dy-live-settings', '#card-dy-live-settings');
+                    return;
+                }
+
+                // 1C. 竖屏顶部手机状态栏 (#dy-status-bar)
+                if (t.closest('#dy-status-bar')) {
+                    if (t.closest('#dy-sb-time, #dy-sb-rec')) {
+                        locate('dy', 'card-dy-statusbar', '#in-dy-sb-time');
+                    } else if (t.closest('#dy-sb-cutout-wrap')) {
+                        locate('dy', 'card-dy-statusbar', '#sel-dy-cutout');
+                    } else if (t.closest('#dy-sb-carrier')) {
+                        locate('dy', 'card-dy-statusbar', '#sel-dy-sb-carrier');
+                    } else if (t.closest('#dy-sb-netspeed')) {
+                        locate('dy', 'card-dy-statusbar', '#in-dy-sb-speed');
+                    } else if (t.closest('#dy-sb-battery-group')) {
+                        locate('dy', 'card-dy-statusbar', '#in-dy-sb-battery');
+                    } else if (t.closest('#dy-sb-signal, #dy-sb-wifi, #dy-sb-net-txt')) {
+                        locate('dy', 'card-dy-statusbar', '#sel-dy-sb-signal');
+                    } else {
+                        locate('dy', 'card-dy-statusbar', '#sel-dy-phone-model');
+                    }
+                    return;
+                }
+
+                // 1D. 竖屏评论区抽屉 (#dy-comment-drawer)
+                if (t.closest('#dy-comment-drawer')) {
+                    if (t.closest('#dy-cmt-collection-bar')) {
+                        locate('dy', 'card-dy-comment-studio', '#in-cmt-col-title');
+                        return;
+                    }
+                    if (t.closest('.dy-cmt-tabs-bar, #dy-cmt-head-count')) {
+                        locate('dy', 'card-dy-comment-studio', '#in-cmt-head-count');
+                        return;
+                    }
+                    const cmtItem = t.closest('.dy-cmt-item[data-idx]');
+                    if (cmtItem) {
+                        const idx = cmtItem.getAttribute('data-idx');
+                        const edCard = document.querySelector(`#dy-cmt-editor-list .dy-cmt-ed-card[data-idx="${idx}"]`);
+                        if (edCard) {
+                            locate('dy', 'card-dy-comment-studio', edCard, edCard);
+                            return;
+                        }
+                    }
+                    locate('dy', 'card-dy-comment-studio', '#card-dy-comment-studio');
+                    return;
+                }
+
+                // 1E. 竖屏右侧互动图标列 (#dy-wrap-right-bar)
+                if (t.closest('#dy-wrap-right-bar')) {
+                    if (t.closest('#dy-avatar-click, #dy-btn-follow')) {
+                        locate('dy', 'card-dy-author', '#sel-author-avatar-gender');
+                    } else if (t.closest('#dy-btn-like')) {
+                        locate('dy', 'card-dy-author', '#in-dy-likes');
+                    } else if (t.closest('#dy-btn-comment')) {
+                        locate('dy', 'card-dy-comment-studio', '#card-dy-comment-studio');
+                    } else if (t.closest('#dy-btn-star')) {
+                        locate('dy', 'card-dy-author', '#in-dy-stars');
+                    } else if (t.closest('#dy-btn-share')) {
+                        locate('dy', 'card-dy-author', '#in-dy-shares');
+                    } else if (t.closest('#dy-vinyl-wrap')) {
+                        locate('dy', 'card-dy-right-icons', '#sw-dy-icon-vinyl');
+                    }
+                    return;
+                }
+
+                // 1F. 竖屏全屏观看按钮或内嵌横屏水印
+                if (t.closest('#dy-fullscreen-pill, #dy-land-frame-overlay')) {
+                    locate('dy', 'card-dy-fullscreen', '#inp-dy-lf-title');
+                    return;
+                }
+
+                // 1G. 竖屏左下角文案/热搜/热点/弹幕信息区 (.dy-left-info)
+                if (t.closest('.dy-left-info, #dy-dm-compose-bar')) {
+                    if (t.closest('#dy-btn-dm-round, #dy-dm-compose-bar')) {
+                        locate('dm', 'card-dm-studio', '#in-dm-port-min');
+                    } else if (t.closest('#dy-wrap-featured')) {
+                        locate('dy', 'card-dy-hotspot', '#in-dy-featured-title');
+                    } else if (t.closest('#dy-disp-author, .dy-author-row')) {
+                        locate('dy', 'card-dy-author', '#in-dy-author', null, { focusInput: true });
+                    } else if (t.closest('#dy-disp-tags')) {
+                        locate('dy', 'card-dy-author', '#in-dy-tags', null, { focusInput: true });
+                    } else if (t.closest('#dy-disp-desc, .dy-desc-row')) {
+                        locate('dy', 'card-dy-author', '#in-dy-desc', null, { focusInput: true });
+                    } else if (t.closest('#dy-wrap-campaign')) {
+                        locate('dy', 'card-dy-hotspot', '#in-dy-campaign', null, { focusInput: true });
+                    } else if (t.closest('#dy-wrap-gold, #dy-search-bar-row')) {
+                        locate('dy', 'card-dy-hotspot', '#in-dy-gold-title', null, { focusInput: true });
+                    } else if (t.closest('#dy-disp-hotspot-views, .dy-hotspot-right')) {
+                        locate('dy', 'card-dy-hotspot', '#in-dy-hotspot-views');
+                    } else if (t.closest('#dy-wrap-hotspot')) {
+                        locate('dy', 'card-dy-hotspot', '#in-dy-hotspot-title', null, { focusInput: true });
+                    }
+                    return;
+                }
+
+                // 1H. 竖屏底部导航栏 (#laya-app-wrap-bottom-bar / #laya-wrap-bottom-bar / #dy-wrap-bottom-bar)
+                if (t.closest('#laya-app-wrap-bottom-bar, #laya-wrap-bottom-bar, #dy-wrap-bottom-bar')) {
+                    const tabItem = t.closest('.laya-app-tab-item, .laya-tab-item, .dy-tab-item');
+                    if (tabItem && (tabItem.textContent || '').includes('消息')) {
+                        locate('dy', 'card-dy-author', '#in-dy-msg-count');
+                    } else {
+                        locate('dy', 'card-dy-skin', '#sel-mobile-skin');
+                    }
+                    return;
+                }
+                return;
+            }
+
+            // ------------------------------------------------------------------
+            // 2. 竖屏全屏观看模式 (mode-dy-land)
+            // ------------------------------------------------------------------
+            if (boxEl.classList.contains('mode-dy-land')) {
+                if (t.closest('#dyl-wrap-status, #dyl-disp-clock')) {
+                    locate('dy', 'card-dyl-switches', '#in-dyl-clock-time');
+                } else if (t.closest('#dyl-disp-title, .dyl-title-scroll')) {
+                    locate('dy', 'card-dy-fullscreen', '#inp-dy-lf-title', null, { focusInput: true });
+                } else if (t.closest('#dyl-wrap-author, #dyl-disp-author')) {
+                    locate('dy', 'card-dy-fullscreen', '#inp-dy-lf-brand', null, { focusInput: true });
+                } else if (t.closest('#dyl-wrap-dm-pill')) {
+                    locate('dy', 'card-dyl-switches', '#sw-dyl-dm-pill');
+                } else if (t.closest('#dyl-wrap-time, #dyl-progress-wrap')) {
+                    locate('dy', 'card-dyl-switches', '#in-dyl-start-time', null, { focusInput: true });
+                } else if (t.closest('#dyl-wrap-social')) {
+                    locate('dy', 'card-dyl-switches', '#sw-dyl-bottom');
+                } else if (t.closest('#dyl-wrap-right-opts')) {
+                    locate('dy', 'card-dyl-switches', '#sw-dyl-right-opts');
+                } else if (t.closest('#dyl-wrap-bright')) {
+                    locate('dy', 'card-dyl-switches', '#sw-dyl-bright');
+                } else if (t.closest('#dyl-wrap-right-tools')) {
+                    locate('dy', 'card-dyl-switches', '#sw-dyl-right-tools');
+                } else if (t.closest('#dyl-wrap-top-actions')) {
+                    locate('dy', 'card-dyl-switches', '#sw-dyl-top-act');
+                } else if (t.closest('#dyl-wrap-center-pause')) {
+                    locate('dy', 'card-dyl-switches', '#sw-dyl-pause');
+                }
+                return;
+            }
+
+            // ------------------------------------------------------------------
+            // 3. 手机横屏影音模式 (mode-mobile-land)
+            // ------------------------------------------------------------------
+            if (boxEl.classList.contains('mode-mobile-land')) {
+                if (t.closest('#m-status-bar')) {
+                    if (t.closest('#m-signal-group')) {
+                        locate('m-cinema', 'card-mc-statusbar', '#sel-m-signal');
+                    } else if (t.closest('.m-battery-icon')) {
+                        locate('m-cinema', 'card-mc-statusbar', '#in-m-battery-pct');
+                    } else {
+                        locate('m-cinema', 'card-mc-statusbar', '#in-m-status-time');
+                    }
+                } else if (t.closest('#m-wrap-logo')) {
+                    locate('m-cinema', 'card-mc-badge', '#in-m-logo-scale');
+                } else if (t.closest('#m-disp-res-badge')) {
+                    locate('m-cinema', 'card-mc-badge', '#sel-m-res-badge');
+                } else if (t.closest('#m-disp-main-title')) {
+                    locate('m-cinema', 'card-mc-badge', '#in-m-main-title', null, { focusInput: true });
+                } else if (t.closest('#m-disp-sub-title')) {
+                    locate('m-cinema', 'card-mc-badge', '#in-m-sub-title', null, { focusInput: true });
+                } else if (t.closest('#m-wrap-center-play')) {
+                    locate('m-cinema', 'card-mc-switches', '#sw-m-center-play');
+                } else if (t.closest('#m-bot-right-actions')) {
+                    locate('m-cinema', 'card-mc-switches', '#sw-m-right-actions');
+                } else if (t.closest('#m-bottom-bar')) {
+                    locate('m-cinema', 'card-mc-time', '#in-m-start-time');
+                }
+                return;
+            }
+
+            // ------------------------------------------------------------------
+            // 4. 电脑网页模式 (mode-pc)
+            // ------------------------------------------------------------------
+            if (boxEl.classList.contains('mode-pc')) {
+                if (t.closest('#wrap-back-btn')) {
+                    locate('web', 'card-web-switches', '#sw-back-btn');
+                } else if (t.closest('#wrap-laya-badge')) {
+                    locate('web', 'card-web-text', '#in-laya-label', null, { focusInput: true });
+                } else if (t.closest('#wrap-free-pill')) {
+                    locate('web', 'card-web-text', '#in-free-pill-text', null, { focusInput: true });
+                } else if (t.closest('#wrap-viewer-pill')) {
+                    locate('web', 'card-web-text', '#in-viewer-text', null, { focusInput: true });
+                } else if (t.closest('#disp-title')) {
+                    locate('web', 'card-web-text', '#in-title', null, { focusInput: true });
+                } else if (t.closest('#wrap-vip-tag')) {
+                    locate('web', 'card-web-switches', '#sw-vip-tag');
+                } else if (t.closest('#wrap-top-right')) {
+                    locate('web', 'card-web-switches', '#sw-top-right');
+                } else if (t.closest('#wrap-banner')) {
+                    locate('web', 'card-web-text', '#in-banner-body', null, { focusInput: true });
+                } else if (t.closest('#wrap-center-all')) {
+                    locate('web', 'card-web-switches', '#sw-center-btn');
+                } else if (t.closest('#wrap-waveform')) {
+                    locate('web', 'card-web-wave', '#sel-waveform-preset');
+                } else if (t.closest('#wrap-bot-dm-group')) {
+                    locate('web', 'card-web-text', '#in-dm-placeholder', null, { focusInput: true });
+                } else if (t.closest('#wrap-bottom-bar')) {
+                    locate('web', 'card-web-time', '#in-start-time');
+                }
+            }
+        }, true);
+    })();
 })();

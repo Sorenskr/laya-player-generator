@@ -23,20 +23,26 @@ window.PlayerEngine = {
 
     secToMinSec(sec, showTenths = false) {
         if (!isFinite(sec) || sec < 0) sec = 0;
-        const m = Math.floor(sec / 60);
-        const s = Math.floor(sec % 60);
-        const base = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-        if (!showTenths) return base;
-        const tenth = Math.floor((sec - Math.floor(sec)) * 10);
-        return `${base}.${tenth}`;
+        if (!showTenths) {
+            const m = Math.floor(sec / 60);
+            const s = Math.floor(sec % 60);
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+        const totalTenths = Math.round(sec * 10);
+        const wholeSec = Math.floor(totalTenths / 10);
+        const tenth = totalTenths % 10;
+        const m = Math.floor(wholeSec / 60);
+        const s = wholeSec % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenth}`;
     },
 
     timeToSec(timeStr) {
         if (!timeStr) return 0;
-        const parts = timeStr.trim().split(':').map(Number);
+        const normalized = String(timeStr).trim().replace(/：/g, ':');
+        const parts = normalized.split(':').map(Number);
         if (parts.length === 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
         if (parts.length === 2) return (parts[0] || 0) * 60 + (parts[1] || 0);
-        return parseInt(timeStr, 10) || 0;
+        return parseInt(normalized, 10) || 0;
     },
     secToTime(totalSec) {
         if (isNaN(totalSec) || totalSec < 0) totalSec = 0;
@@ -51,6 +57,13 @@ window.PlayerEngine = {
         const m = Math.floor((totalSec % 3600) / 60);
         const s = Math.floor(totalSec % 60);
         return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    },
+    formatVirtualTimeForDyl(sec, totalSec) {
+        if (isNaN(sec) || sec < 0) sec = 0;
+        if ((totalSec && totalSec >= 3600) || sec >= 3600) {
+            return this.secToTime(sec);
+        }
+        return this.secToMinSec(sec, false);
     },
     getMediaNaturalDimensions() {
         if (this.isVideoMode && this.previewVideo) {
@@ -166,6 +179,15 @@ window.PlayerEngine = {
     const jyBtnReset = document.getElementById('jy-btn-reset');
     const jyRuler = document.getElementById('jy-ruler');
     const jyBtnMute = document.getElementById('jy-btn-mute');
+    const jyBtnMuteRight = document.getElementById('jy-btn-mute-right');
+    const jyBtnMuteToolbar = document.getElementById('jy-btn-mute-toolbar');
+    const jyAudioLabel = document.getElementById('jy-audio-label');
+    const stageVolWrap = document.getElementById('stage-volume-rail-wrap');
+    const stageVolTrack = document.getElementById('stage-vol-track');
+    const stageVolFill = document.getElementById('stage-vol-fill');
+    const stageVolThumb = document.getElementById('stage-vol-thumb');
+    const stageVolPct = document.getElementById('stage-vol-pct');
+    const stageVolIco = document.getElementById('stage-vol-ico');
     const jyTrackMain = document.getElementById('jy-track-main');
     const jyFilmstrip = document.getElementById('jy-filmstrip');
     const jyWaveCanvas = document.getElementById('jy-wave-canvas');
@@ -188,31 +210,156 @@ window.PlayerEngine = {
     };
 
     /* ==========================================================================
-       0. 页面预览原声控制 & 预览倍速同步中枢
+       0. 页面预览原声常开守护、右侧双态拖动音量条 & 预览倍速同步中枢
+       规则：上传视频默认一直有声音，只有用户点击时间轴右侧静音按键才静音！
        ========================================================================== */
-    function syncSoundUI(isMuted) {
+    const PREVIEW_VOL_STORAGE_KEY = 'LAYA_PREVIEW_VOLUME_V1';
+    let currentVolume = (() => {
+        try {
+            const raw = parseFloat(localStorage.getItem(PREVIEW_VOL_STORAGE_KEY) || '1');
+            if (isFinite(raw) && raw > 0.02 && raw <= 1) return Number(raw.toFixed(2));
+        } catch (e) {}
+        return 1.0;
+    })();
+    let userExplicitlyMuted = false;     // 仅当用户主动点击时间轴静音键才为 true
+    let _tempAutoplayBlocked = false;    // 仅刷新页面尚未点击屏幕前的临时策略标记，用户一碰页面立即自动恢复出声
+    let _gestureUnmuteArmed = false;
+
+    function armFirstGestureAutoUnmute() {
+        if (_gestureUnmuteArmed) return;
+        _gestureUnmuteArmed = true;
+        const restoreNow = (ev) => {
+            // 如果用户第一下点的刚好就是时间轴静音键，交由静音键自身处理
+            if (ev && ev.target && ev.target.closest && ev.target.closest('#jy-btn-mute, #jy-btn-mute-right, #jy-btn-mute-toolbar')) {
+                cleanup();
+                return;
+            }
+            _tempAutoplayBlocked = false;
+            if (!userExplicitlyMuted && previewVideo) {
+                previewVideo.muted = false;
+                previewVideo.volume = currentVolume;
+                if (window._audioCtx && window._audioCtx.state === 'suspended') {
+                    window._audioCtx.resume().catch(() => {});
+                }
+                syncSoundUI();
+            }
+            cleanup();
+        };
+        const cleanup = () => {
+            _gestureUnmuteArmed = false;
+            ['pointerdown', 'mousedown', 'keydown', 'touchstart'].forEach(evt => {
+                window.removeEventListener(evt, restoreNow, true);
+            });
+        };
+        ['pointerdown', 'mousedown', 'keydown', 'touchstart'].forEach(evt => {
+            window.addEventListener(evt, restoreNow, true);
+        });
+    }
+
+    function syncSoundUI() {
+        const isMuted = !!userExplicitlyMuted;
+        const volPct = isMuted ? 0 : Math.round(currentVolume * 100);
+        const icoChar = (isMuted || volPct === 0) ? '🔇' : (volPct < 35 ? '🔈' : (volPct < 75 ? '🔉' : '🔊'));
+
         if (jyBtnMute) jyBtnMute.textContent = isMuted ? '🔇' : '🔊';
+        if (jyBtnMuteRight) {
+            jyBtnMuteRight.textContent = isMuted ? '🔇' : '🔊';
+            const parentSide = jyBtnMuteRight.closest('.jy-track-side-right');
+            if (parentSide) parentSide.classList.toggle('is-muted', isMuted);
+        }
+        if (jyBtnMuteToolbar) {
+            jyBtnMuteToolbar.textContent = isMuted ? '🔇 已静音' : '🔊 静音开关';
+            jyBtnMuteToolbar.classList.toggle('is-muted', isMuted);
+        }
+        if (jyAudioLabel) {
+            jyAudioLabel.textContent = isMuted
+                ? '🔇 已手动静音 (点击时间轴右侧喇叭可恢复声音)'
+                : `🎵 视频原声轨道 (音量 ${Math.round(currentVolume * 100)}% · 含导出音频)`;
+        }
         if (btnHeaderSound) {
-            btnHeaderSound.textContent = isMuted ? '🔇 已静音' : '🔊 原声开启';
-            btnHeaderSound.style.borderColor = isMuted ? 'rgba(148, 163, 184, 0.4)' : 'rgba(56, 189, 248, 0.5)';
-            btnHeaderSound.style.color = isMuted ? '#94a3b8' : '#38bdf8';
+            btnHeaderSound.textContent = isMuted ? '🔇 已静音(点此恢复)' : `🔊 原声 ${Math.round(currentVolume * 100)}%`;
+            btnHeaderSound.style.borderColor = isMuted ? 'rgba(248, 113, 113, 0.5)' : 'rgba(56, 189, 248, 0.5)';
+            btnHeaderSound.style.color = isMuted ? '#fca5a5' : '#38bdf8';
+        }
+        if (stageVolWrap) {
+            stageVolWrap.classList.toggle('is-muted', isMuted || volPct === 0);
+        }
+        if (stageVolFill) {
+            stageVolFill.style.height = `${volPct}%`;
+        }
+        if (stageVolThumb) {
+            stageVolThumb.style.bottom = `${volPct}%`;
+        }
+        if (stageVolPct) {
+            stageVolPct.textContent = isMuted ? '静音' : `${volPct}%`;
+        }
+        if (stageVolIco) {
+            stageVolIco.textContent = icoChar;
         }
     }
 
-    function setVideoSoundMuted(isMuted, showMsg = false) {
-        if (previewVideo) {
-            previewVideo.muted = !!isMuted;
-            previewVideo.volume = 1.0;
+    function setVideoVolume(nextVol, showMsg = false, fromUserSlider = false) {
+        const clamped = Math.min(1, Math.max(0, Number(nextVol)));
+        currentVolume = Number((isFinite(clamped) ? clamped : 1).toFixed(2));
+        try {
+            localStorage.setItem(PREVIEW_VOL_STORAGE_KEY, String(currentVolume));
+        } catch (e) {}
+
+        // 用户主动拖动右侧音量条调高音量时，若之前点过静音则自动解除静音立即出声
+        if (fromUserSlider && currentVolume > 0.005 && userExplicitlyMuted) {
+            userExplicitlyMuted = false;
         }
-        if (!isMuted && window._audioCtx && window._audioCtx.state === 'suspended') {
+        _tempAutoplayBlocked = false;
+
+        if (previewVideo && !window.__isExportRecording) {
+            previewVideo.volume = currentVolume;
+            previewVideo.muted = !!userExplicitlyMuted;
+        }
+        if (!userExplicitlyMuted && currentVolume > 0 && window._audioCtx && window._audioCtx.state === 'suspended') {
             window._audioCtx.resume().catch(() => {});
         }
-        syncSoundUI(!!isMuted);
+        syncSoundUI();
         if (showMsg) {
-            toast(isMuted ? '🔇 已静音页面预览' : '🔊 已开启页面视频原声播放');
+            toast(`🔊 音量已调至 ${Math.round(currentVolume * 100)}%`);
+        }
+    }
+    window.PlayerEngine.setVideoVolume = setVideoVolume;
+    window.PlayerEngine.getVolume = () => currentVolume;
+    window.PlayerEngine.isUserMuted = () => !!userExplicitlyMuted;
+
+    function setVideoSoundMuted(isMuted, showMsg = false, allowExplicitMute = false) {
+        if (isMuted) {
+            // ★ 严格守护：除非点击时间轴右侧静音键（或导出结束还原之前的明确静音态），否则绝不允许把视频静音！
+            if (!allowExplicitMute) {
+                return;
+            }
+            userExplicitlyMuted = true;
+        } else {
+            userExplicitlyMuted = false;
+            _tempAutoplayBlocked = false;
+            if (currentVolume <= 0.02) {
+                currentVolume = 1.0;
+                try { localStorage.setItem(PREVIEW_VOL_STORAGE_KEY, '1'); } catch (e) {}
+            }
+        }
+        if (previewVideo && !window.__isExportRecording) {
+            previewVideo.muted = !!userExplicitlyMuted;
+            previewVideo.volume = currentVolume;
+        }
+        if (!userExplicitlyMuted && window._audioCtx && window._audioCtx.state === 'suspended') {
+            window._audioCtx.resume().catch(() => {});
+        }
+        syncSoundUI();
+        if (showMsg) {
+            toast(userExplicitlyMuted ? '🔇 已静音视频（再次点击时间轴静音键可恢复声音）' : `🔊 已开启视频声音（当前音量 ${Math.round(currentVolume * 100)}%）`);
         }
     }
     window.PlayerEngine.setVideoSoundMuted = setVideoSoundMuted;
+    window.PlayerEngine.setSoundMuted = setVideoSoundMuted;
+
+    function toggleTimelineMuteButton() {
+        setVideoSoundMuted(!userExplicitlyMuted, true, true);
+    }
 
     function setPreviewPlaybackSpeed(rateVal, showMsg = false) {
         const rate = parseFloat(rateVal) || 1.0;
@@ -233,9 +380,15 @@ window.PlayerEngine = {
     }
     window.PlayerEngine.setPreviewPlaybackSpeed = setPreviewPlaybackSpeed;
 
+    // 顶部状态按钮不会误关声音：若已静音点它可恢复原声，若未静音则提示一直保持开启
     if (btnHeaderSound) {
         btnHeaderSound.addEventListener('click', () => {
-            setVideoSoundMuted(!previewVideo.muted, true);
+            if (userExplicitlyMuted) {
+                setVideoSoundMuted(false, true, true);
+            } else {
+                setVideoSoundMuted(false, false, false);
+                toast(`🔊 视频声音默认一直开启（音量 ${Math.round(currentVolume * 100)}%，如需静音请点下方时间轴右侧静音按键）`);
+            }
         });
     }
     if (selPreviewSpeed) {
@@ -249,34 +402,164 @@ window.PlayerEngine = {
         });
     }
     if (previewVideo) {
+        previewVideo.volume = currentVolume;
+        previewVideo.muted = false;
         previewVideo.addEventListener('play', () => {
+            if (!window.__isExportRecording && !userExplicitlyMuted && !_tempAutoplayBlocked) {
+                previewVideo.muted = false;
+                previewVideo.volume = currentVolume;
+            }
             if (window._audioCtx && window._audioCtx.state === 'suspended') {
                 window._audioCtx.resume().catch(() => {});
             }
         });
+        // 底层防篡改守护：只要非导出过程且用户没按时间轴静音键，任何意外静音都自动拉回有声状态！
+        previewVideo.addEventListener('volumechange', () => {
+            if (window.__isExportRecording) return;
+            if (!userExplicitlyMuted && !_tempAutoplayBlocked && previewVideo.muted) {
+                previewVideo.muted = false;
+            }
+            if (!userExplicitlyMuted && Math.abs(previewVideo.volume - currentVolume) > 0.015) {
+                previewVideo.volume = currentVolume;
+            }
+        });
     }
+
+    // ★ 视频画面右侧「平时细细一条、碰上去自动放大可拖动」悬浮音量条交互
+    if (stageVolWrap && stageVolTrack) {
+        let isDraggingVol = false;
+
+        const updateVolFromClientY = (clientY) => {
+            const rect = stageVolTrack.getBoundingClientRect();
+            if (!rect || rect.height <= 4) return;
+            // 从底部 0% 到顶部 100%
+            const ratio = 1 - ((clientY - rect.top) / rect.height);
+            const clamped = Math.min(1, Math.max(0, ratio));
+            setVideoVolume(clamped, false, true);
+        };
+
+        const onMouseDownVol = (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            isDraggingVol = true;
+            stageVolWrap.classList.add('is-dragging-vol');
+            // 直接按住圆钮时不发生瞬间跳变，由拖动过程平滑接管；点击轨道时立即定位音量
+            if (e.target !== stageVolThumb) {
+                updateVolFromClientY(e.clientY);
+            }
+        };
+
+        stageVolTrack.addEventListener('mousedown', onMouseDownVol);
+        if (stageVolThumb) {
+            stageVolThumb.addEventListener('mousedown', onMouseDownVol);
+        }
+        stageVolWrap.addEventListener('mousedown', (e) => {
+            if (e.target === stageVolTrack || e.target === stageVolThumb) return;
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            isDraggingVol = true;
+            stageVolWrap.classList.add('is-dragging-vol');
+            requestAnimationFrame(() => updateVolFromClientY(e.clientY));
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDraggingVol) return;
+            updateVolFromClientY(e.clientY);
+        }, { passive: true });
+
+        window.addEventListener('mouseup', () => {
+            if (!isDraggingVol) return;
+            isDraggingVol = false;
+            stageVolWrap.classList.remove('is-dragging-vol');
+        });
+
+        // 触屏设备展开与上下滑动调节音量支持
+        stageVolWrap.addEventListener('touchstart', (e) => {
+            if (!e.touches || !e.touches.length) return;
+            e.preventDefault();
+            e.stopPropagation();
+            isDraggingVol = true;
+            stageVolWrap.classList.add('is-dragging-vol');
+            if (e.target !== stageVolThumb) {
+                const y = e.touches[0].clientY;
+                requestAnimationFrame(() => updateVolFromClientY(y));
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchmove', (e) => {
+            if (!isDraggingVol || !e.touches || !e.touches.length) return;
+            updateVolFromClientY(e.touches[0].clientY);
+        }, { passive: true });
+
+        const endTouchVol = () => {
+            if (!isDraggingVol) return;
+            isDraggingVol = false;
+            stageVolWrap.classList.remove('is-dragging-vol');
+        };
+        window.addEventListener('touchend', endTouchVol);
+        window.addEventListener('touchcancel', endTouchVol);
+
+        // 鼠标悬停在音量条上时，也支持滚轮微调音量（不触发舞台缩放）
+        stageVolWrap.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const step = e.deltaY < 0 ? 0.05 : -0.05;
+            const base = userExplicitlyMuted ? 0 : currentVolume;
+            setVideoVolume(Math.min(1, Math.max(0, base + step)), false, true);
+        }, { passive: false });
+    }
+
+    syncSoundUI();
 
     /* ==========================================================================
        1. 视口画幅切换器 (支持 mode-pc / mode-mobile-land / mode-mobile-port / mode-dy-land)
        ========================================================================== */
-    const tabButtons = document.querySelectorAll('.tab-btn');
+    const VALID_VIEWPORT_MODES = ['mode-pc', 'mode-mobile-land', 'mode-mobile-port', 'mode-dy-land'];
+    const tabButtons = document.querySelectorAll('.viewport-tabs .tab-btn[data-mode]');
     function activateViewportMode(targetMode) {
+        if (!targetMode || !VALID_VIEWPORT_MODES.includes(targetMode)) {
+            targetMode = VALID_VIEWPORT_MODES.includes(window.PlayerEngine.currentMode)
+                ? window.PlayerEngine.currentMode
+                : 'mode-pc';
+        }
         tabButtons.forEach(b => {
             b.classList.toggle('active', b.dataset.mode === targetMode);
         });
         window.PlayerEngine.currentMode = targetMode;
         const skinVal = document.getElementById('sel-mobile-skin')?.value || 'laya-app';
         const currentSkin = skinVal === 'laya-app' ? 'skin-laya-app' : (skinVal === 'laya' ? 'skin-laya' : 'skin-douyin');
-        const isCmtOpen = !!(document.getElementById('sw-dy-comment-drawer')?.checked);
-        const cmtClass = (targetMode === 'mode-mobile-port' && isCmtOpen) ? ' dy-comment-open' : '';
-        renderTarget.className = `player-box ${targetMode} ${currentSkin}${cmtClass}`;
+        const isCmtOpen = !!(
+            (window.CommentEngine && window.CommentEngine.isOpen) ||
+            document.getElementById('sw-dy-comment-drawer')?.checked ||
+            document.getElementById('sw-dy-cmt-open')?.checked ||
+            document.getElementById('sw-dy-cmt-open-card')?.checked ||
+            renderTarget.classList.contains('dy-comment-open')
+        );
+        const isCmtExpanded = renderTarget.classList.contains('dy-comment-expanded');
+        const cmtClass = (targetMode === 'mode-mobile-port' && isCmtOpen)
+            ? (' dy-comment-open' + (isCmtExpanded ? ' dy-comment-expanded' : ''))
+            : '';
+        const liveOverlayNode = document.getElementById('laya-live-room-overlay');
+        const wasLiveOpen = renderTarget.classList.contains('dy-live-open') || !!(liveOverlayNode && liveOverlayNode.style.display === 'flex');
+        const wasLivePreview = renderTarget.classList.contains('dy-live-preview');
+        const liveClass = (targetMode === 'mode-mobile-port' && wasLiveOpen)
+            ? (' dy-live-open' + (wasLivePreview ? ' dy-live-preview' : ''))
+            : '';
+        const themeClass = renderTarget.classList.contains('theme-light') ? ' theme-light' : '';
+        const fontOsClass = renderTarget.classList.contains('font-os-android')
+            ? ' font-os-android'
+            : (renderTarget.classList.contains('font-os-ios') ? ' font-os-ios' : '');
+        renderTarget.className = `player-box ${targetMode} ${currentSkin}${cmtClass}${liveClass}${themeClass}${fontOsClass}`;
 
         if (targetMode === 'mode-mobile-land') {
             if (typeof window.switchRightTab === 'function') window.switchRightTab('m-cinema');
             window.PlayerEngine.cropOrient = 'land';
         } else if (targetMode === 'mode-mobile-port') {
             if (typeof window.switchRightTab === 'function') window.switchRightTab('dy');
-            window.PlayerEngine.cropOrient = (swDyLandBox && swDyLandBox.checked) ? 'land' : 'port';
+            window.PlayerEngine.cropOrient = 'port';
+            if (swDyLandBox) swDyLandBox.checked = false;
         } else if (targetMode === 'mode-dy-land') {
             if (typeof window.switchRightTab === 'function') window.switchRightTab('dy');
             window.PlayerEngine.cropOrient = 'land';
@@ -284,24 +567,300 @@ window.PlayerEngine = {
             if (typeof window.switchRightTab === 'function') window.switchRightTab('web');
             window.PlayerEngine.cropOrient = 'land';
         }
+        // 切换横/竖屏模式时，取景绿框默认最大化 (100%) 并居中
+        if (inMediaScale) inMediaScale.value = 100;
+        if (inPosX) inPosX.value = 50;
+        if (inPosY) inPosY.value = 50;
         checkMediaAspect();
         updateTransform();
+        if (typeof window.updateStageFitScale === 'function') {
+            window.updateStageFitScale();
+        }
         setTimeout(() => {
             updateTransform();
+            if (typeof window.updateStageFitScale === 'function') {
+                window.updateStageFitScale();
+            }
             if (typeof window.drawWaveform === 'function') window.drawWaveform();
         }, 60);
+        if (!window.__isRestoringStorage && typeof window.triggerSaveStorage === 'function') {
+            window.triggerSaveStorage();
+        }
     }
     window.PlayerEngine.activateViewportMode = activateViewportMode;
 
     tabButtons.forEach(btn => {
         btn.addEventListener('click', () => {
-            activateViewportMode(btn.dataset.mode);
+            if (btn.dataset.mode) {
+                activateViewportMode(btn.dataset.mode);
+            }
         });
     });
 
     /* ==========================================================================
-       2. 媒体上传、格式嗅探、小窗缩略图与剪映时间轴初始化
+       2. 媒体上传、IndexedDB 跨刷新持久化、格式嗅探与剪映时间轴初始化
        ========================================================================== */
+    const MEDIA_DB_NAME = 'LayaPlayerMediaCacheDB';
+    const MEDIA_STORE_NAME = 'mediaStore';
+    const MEDIA_RECORD_KEY = 'activeMedia';
+    const MEDIA_STATE_KEY = 'LAYA_LAST_MEDIA_STATE';
+
+    function openMediaCacheDB() {
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) {
+                reject(new Error('IndexedDB not supported'));
+                return;
+            }
+            const req = window.indexedDB.open(MEDIA_DB_NAME, 1);
+            req.onupgradeneeded = (ev) => {
+                const db = ev.target.result;
+                if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+                    db.createObjectStore(MEDIA_STORE_NAME);
+                }
+            };
+            req.onsuccess = (ev) => resolve(ev.target.result);
+            req.onerror = (ev) => reject(ev.target.error);
+        });
+    }
+
+    window.LayaMediaPersistDB = {
+        async saveMedia(blob, mediaType, fileName) {
+            try {
+                const db = await openMediaCacheDB();
+                return await new Promise((resolve, reject) => {
+                    const tx = db.transaction(MEDIA_STORE_NAME, 'readwrite');
+                    const store = tx.objectStore(MEDIA_STORE_NAME);
+                    store.put({
+                        blob,
+                        mediaType,
+                        fileName: fileName || '',
+                        savedAt: Date.now()
+                    }, MEDIA_RECORD_KEY);
+                    tx.oncomplete = () => { db.close(); resolve(true); };
+                    tx.onerror = (err) => { db.close(); reject(err); };
+                });
+            } catch (e) {
+                console.warn('IndexedDB saveMedia warning:', e);
+                return false;
+            }
+        },
+        async loadMedia() {
+            try {
+                const db = await openMediaCacheDB();
+                return await new Promise((resolve, reject) => {
+                    const tx = db.transaction(MEDIA_STORE_NAME, 'readonly');
+                    const store = tx.objectStore(MEDIA_STORE_NAME);
+                    const req = store.get(MEDIA_RECORD_KEY);
+                    req.onsuccess = () => { db.close(); resolve(req.result || null); };
+                    req.onerror = (err) => { db.close(); reject(err); };
+                });
+            } catch (e) {
+                return null;
+            }
+        },
+        async clearMedia() {
+            try {
+                localStorage.removeItem(MEDIA_STATE_KEY);
+                const db = await openMediaCacheDB();
+                return await new Promise((resolve) => {
+                    const tx = db.transaction(MEDIA_STORE_NAME, 'readwrite');
+                    const store = tx.objectStore(MEDIA_STORE_NAME);
+                    store.delete(MEDIA_RECORD_KEY);
+                    tx.oncomplete = () => { db.close(); resolve(true); };
+                    tx.onerror = () => { db.close(); resolve(false); };
+                });
+            } catch (e) {
+                return false;
+            }
+        }
+    };
+
+    let lastMediaStateSaveTs = 0;
+    function saveMediaPlayStateNow(force = false) {
+        if (window.__isResettingAll) return;
+        const now = Date.now();
+        if (!force && now - lastMediaStateSaveTs < 450) return;
+        lastMediaStateSaveTs = now;
+        try {
+            const state = {
+                isVideoMode: !!window.PlayerEngine.isVideoMode,
+                currentTime: (previewVideo && isFinite(previewVideo.currentTime)) ? previewVideo.currentTime : 0,
+                trimStart: window.PlayerEngine.trimStart || 0,
+                trimEnd: window.PlayerEngine.trimEnd || 0,
+                userHasTrimmed: !!window.PlayerEngine.userHasTrimmed,
+                posX: inPosX ? inPosX.value : '50',
+                posY: inPosY ? inPosY.value : '50',
+                scale: inMediaScale ? inMediaScale.value : '100',
+                fileName: window.__lastUploadedMediaName || ''
+            };
+            localStorage.setItem(MEDIA_STATE_KEY, JSON.stringify(state));
+        } catch (e) {}
+    }
+    window.PlayerEngine.saveMediaPlayStateNow = () => saveMediaPlayStateNow(true);
+
+    if (previewVideo) {
+        previewVideo.addEventListener('timeupdate', () => saveMediaPlayStateNow(false));
+        previewVideo.addEventListener('seeked', () => saveMediaPlayStateNow(true));
+    }
+
+    function applyLoadedMediaBlob(fileOrBlob, mediaType, fileName, isRestoring = false) {
+        if (!fileOrBlob) return;
+        window.__lastUploadedMediaName = String(fileName || '').replace(/\.[^.]+$/, '');
+        const isVideo = mediaType === 'video';
+        let savedPlayState = null;
+        if (isRestoring) {
+            try {
+                const rawSt = localStorage.getItem(MEDIA_STATE_KEY);
+                if (rawSt) savedPlayState = JSON.parse(rawSt);
+            } catch (e) {}
+        }
+
+        if (isVideo) {
+            window.PlayerEngine.isVideoMode = true;
+            window.PlayerEngine._userExplicitlyPaused = false;
+            window.PlayerEngine._stoppedAtClipEnd = false;
+            previewImg.style.display = 'none';
+            previewVideo.style.display = 'block';
+            previewVideo.loop = false;
+            previewVideo.playsInline = true;
+            // ★ 每次上传或恢复视频时，强制默认开启声音（绝不默认静音！若历史音量被拖到接近 0 则自动拉回 100%）
+            userExplicitlyMuted = false;
+            _tempAutoplayBlocked = false;
+            if (currentVolume <= 0.02) {
+                currentVolume = 1.0;
+                try { localStorage.setItem(PREVIEW_VOL_STORAGE_KEY, '1'); } catch (e) {}
+            }
+            setVideoSoundMuted(false, false, true);
+            requestAnimationFrame(() => {
+                if (typeof window.syncStageVolumeRailPosition === 'function') window.syncStageVolumeRailPosition();
+            });
+            const curSpeed = selPreviewSpeed ? (parseFloat(selPreviewSpeed.value) || 1.0) : 1.0;
+            if (previewVideo.src && previewVideo.src.startsWith('blob:')) {
+                URL.revokeObjectURL(previewVideo.src);
+            }
+            const vidUrl = URL.createObjectURL(fileOrBlob);
+            previewVideo.src = vidUrl;
+            previewVideo.playbackRate = curSpeed;
+            previewVideo.defaultPlaybackRate = curSpeed;
+            previewVideo.muted = false;
+            previewVideo.volume = currentVolume;
+
+            if (savedPlayState) {
+                const restoreMetaHandler = () => {
+                    previewVideo.removeEventListener('loadedmetadata', restoreMetaHandler);
+                    const vidDur = previewVideo.duration || 99999;
+                    if (typeof savedPlayState.currentTime === 'number' && isFinite(savedPlayState.currentTime) && savedPlayState.currentTime > 0 && savedPlayState.currentTime < Math.max(0.2, vidDur - 0.25)) {
+                        previewVideo.currentTime = savedPlayState.currentTime;
+                    } else {
+                        previewVideo.currentTime = 0;
+                    }
+                    if (inPosX) inPosX.value = 50;
+                    if (inPosY) inPosY.value = 50;
+                    if (inMediaScale) inMediaScale.value = 100;
+                    checkMediaAspect();
+                    updateTransform();
+                };
+                previewVideo.addEventListener('loadedmetadata', restoreMetaHandler);
+            } else {
+                if (inPosX) inPosX.value = 50;
+                if (inPosY) inPosY.value = 50;
+                if (inMediaScale) inMediaScale.value = 100;
+            }
+
+            const attemptPlayWithSound = () => {
+                if (!window.PlayerEngine.isVideoMode || window.PlayerEngine._userExplicitlyPaused) return;
+                previewVideo.muted = !!userExplicitlyMuted;
+                previewVideo.volume = currentVolume;
+                previewVideo.play().then(() => {
+                    _tempAutoplayBlocked = false;
+                    updatePlayStateUI(true);
+                    syncSoundUI();
+                }).catch((err) => {
+                    // 仅当刷新页面尚未交互、浏览器明确抛出 NotAllowedError 时，临时让画面跑起来并在用户首次触碰页面瞬间自动开声，绝不把静音状态写死！
+                    if (err && err.name === 'NotAllowedError' && !userExplicitlyMuted) {
+                        _tempAutoplayBlocked = true;
+                        previewVideo.muted = true;
+                        armFirstGestureAutoUnmute();
+                        previewVideo.play().then(() => {
+                            updatePlayStateUI(true);
+                        }).catch(() => {
+                            updatePlayStateUI(false);
+                        });
+                    } else if (err && err.name === 'AbortError') {
+                        setTimeout(() => {
+                            if (window.PlayerEngine.isVideoMode && !window.PlayerEngine._userExplicitlyPaused) {
+                                previewVideo.muted = !!userExplicitlyMuted;
+                                previewVideo.volume = currentVolume;
+                                previewVideo.play().then(() => updatePlayStateUI(true)).catch(() => {});
+                            }
+                        }, 60);
+                    } else {
+                        updatePlayStateUI(false);
+                    }
+                });
+            };
+
+            if (previewVideo.readyState >= 2) {
+                attemptPlayWithSound();
+            } else {
+                previewVideo.addEventListener('loadeddata', attemptPlayWithSound, { once: true });
+            }
+
+            if (jyTrimmerPanel) jyTrimmerPanel.style.display = 'flex';
+            buildJianyingTimeline(vidUrl, isRestoring);
+            if (!isRestoring) {
+                toast('🎬 视频加载成功！已自动开启跨刷新保存（刷新页面视频不会消失，点一键重置可清除）');
+            }
+        } else {
+            window.PlayerEngine.isVideoMode = false;
+            window.PlayerEngine._userExplicitlyPaused = true;
+            previewVideo.pause();
+            previewVideo.style.display = 'none';
+            previewImg.style.display = 'block';
+            if (jyTrimmerPanel) jyTrimmerPanel.style.display = 'none';
+            if (previewImg.src && previewImg.src.startsWith('blob:')) {
+                URL.revokeObjectURL(previewImg.src);
+            }
+            const imgUrl = URL.createObjectURL(fileOrBlob);
+            previewImg.src = imgUrl;
+            if (cropThumbImg) cropThumbImg.src = imgUrl;
+            previewImg.onload = () => {
+                const isPortNow = renderTarget.classList.contains('mode-mobile-port');
+                window.PlayerEngine.cropOrient = isPortNow ? 'port' : 'land';
+                if (isPortNow && swDyLandBox) swDyLandBox.checked = false;
+                if (inPosX) inPosX.value = 50;
+                if (inPosY) inPosY.value = 50;
+                if (inMediaScale) inMediaScale.value = 100;
+                checkMediaAspect();
+                updateTransform();
+                try {
+                    const iw = previewImg.naturalWidth || 640;
+                    const ih = previewImg.naturalHeight || 360;
+                    const c = document.createElement('canvas');
+                    c.width = Math.min(480, iw);
+                    c.height = Math.round(c.width * (ih / iw)) || 270;
+                    c.getContext('2d').drawImage(previewImg, 0, 0, c.width, c.height);
+                    const imgFrameUrl = c.toDataURL('image/jpeg', 0.78);
+                    window.__lastExtractedVideoFrames = [imgFrameUrl];
+                    if (!isRestoring && typeof window.onVideoUploadedForLiveAi === 'function') {
+                        window.onVideoUploadedForLiveAi(window.__lastUploadedMediaName || '', [imgFrameUrl]);
+                    }
+                } catch (e) {}
+            };
+            updatePlayStateUI(false);
+            if (!isRestoring) {
+                toast('🖼️ 图片素材加载成功！（刷新页面不会消失，点一键重置可清除）');
+            }
+        }
+    }
+
+    async function restorePersistedMediaOnBoot() {
+        const record = await window.LayaMediaPersistDB.loadMedia();
+        if (record && record.blob) {
+            applyLoadedMediaBlob(record.blob, record.mediaType || 'video', record.fileName || '', true);
+        }
+    }
+
     if (mediaUploader) {
         mediaUploader.addEventListener('click', () => {
             mediaUploader.value = '';
@@ -312,59 +871,10 @@ window.PlayerEngine = {
             const fileName = file.name || '';
             const fileType = file.type || '';
             const isVideo = fileType.startsWith('video/') || /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(fileName);
-            const isImage = fileType.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|jfif|bmp|svg)$/i.test(fileName);
-
-            if (isVideo) {
-                window.PlayerEngine.isVideoMode = true;
-                window.PlayerEngine._userExplicitlyPaused = false;
-                previewImg.style.display = 'none';
-                previewVideo.style.display = 'block';
-                previewVideo.loop = true;
-                previewVideo.playsInline = true;
-                setVideoSoundMuted(false, false);
-                const curSpeed = selPreviewSpeed ? (parseFloat(selPreviewSpeed.value) || 1.0) : 1.0;
-                if (previewVideo.src && previewVideo.src.startsWith('blob:')) {
-                    URL.revokeObjectURL(previewVideo.src);
-                }
-                const vidUrl = URL.createObjectURL(file);
-                previewVideo.src = vidUrl;
-                previewVideo.playbackRate = curSpeed;
-                previewVideo.defaultPlaybackRate = curSpeed;
-                previewVideo.play().then(() => {
-                    updatePlayStateUI(true);
-                }).catch(() => {
-                    // 若浏览器有声自动播放策略拦截，自动降级为静音播放，确保视频绝不卡在暂停态
-                    setVideoSoundMuted(true, false);
-                    previewVideo.play().then(() => {
-                        updatePlayStateUI(true);
-                    }).catch(() => {
-                        updatePlayStateUI(false);
-                    });
-                });
-
-                if (jyTrimmerPanel) jyTrimmerPanel.style.display = 'flex';
-                buildJianyingTimeline(vidUrl);
-                toast('🎬 视频加载成功！页面原声已开启，右上取景框可自由切换竖框/横框并拖动！');
-            } else if (isImage || !isVideo) {
-                window.PlayerEngine.isVideoMode = false;
-                window.PlayerEngine._userExplicitlyPaused = true;
-                previewVideo.pause();
-                previewVideo.style.display = 'none';
-                previewImg.style.display = 'block';
-                if (jyTrimmerPanel) jyTrimmerPanel.style.display = 'none';
-                if (previewImg.src && previewImg.src.startsWith('blob:')) {
-                    URL.revokeObjectURL(previewImg.src);
-                }
-                const imgUrl = URL.createObjectURL(file);
-                previewImg.src = imgUrl;
-                if (cropThumbImg) cropThumbImg.src = imgUrl;
-                previewImg.onload = () => {
-                    checkMediaAspect();
-                    updateTransform();
-                };
-                updatePlayStateUI(false);
-                toast('🖼️ 图片素材加载成功！');
-            }
+            const mediaType = isVideo ? 'video' : 'image';
+            applyLoadedMediaBlob(file, mediaType, fileName, false);
+            window.LayaMediaPersistDB.saveMedia(file, mediaType, fileName);
+            saveMediaPlayStateNow(true);
             if (typeof window.triggerSaveStorage === 'function') window.triggerSaveStorage();
         });
     }
@@ -429,19 +939,19 @@ window.PlayerEngine = {
         const inCustomSecEl = document.getElementById('in-custom-sec');
         if (!selRecSecEl || !inCustomSecEl) return;
         const rounded = Math.round(clipDur * 10) / 10;
-        if (Math.abs(rounded - 5) < 0.15) {
+        if (Math.abs(rounded - 5) < 0.05) {
             selRecSecEl.value = '5';
             inCustomSecEl.style.display = 'none';
-        } else if (Math.abs(rounded - 10) < 0.15) {
+        } else if (Math.abs(rounded - 10) < 0.05) {
             selRecSecEl.value = '10';
             inCustomSecEl.style.display = 'none';
-        } else if (Math.abs(rounded - 15) < 0.15) {
+        } else if (Math.abs(rounded - 15) < 0.05) {
             selRecSecEl.value = '15';
             inCustomSecEl.style.display = 'none';
         } else {
             selRecSecEl.value = 'custom';
             inCustomSecEl.style.display = 'inline-block';
-            inCustomSecEl.value = String(Math.max(1, Math.round(rounded)));
+            inCustomSecEl.value = String(Math.max(0.5, rounded));
         }
     }
 
@@ -473,18 +983,19 @@ window.PlayerEngine = {
         if (window.PlayerEngine.userHasTrimmed) {
             syncTopDurationControl(clipDur);
         }
+        if (typeof window.PlayerEngine.refreshTimeUI === 'function') {
+            window.PlayerEngine.refreshTimeUI();
+        }
     }
 
     window.PlayerEngine.applyDropdownDuration = function (sec) {
-        const targetSec = Math.max(1, parseFloat(sec) || 10);
+        const targetSec = Math.max(0.5, Math.round((parseFloat(sec) || 10) * 10) / 10);
         if (!window.PlayerEngine.isVideoMode || !previewVideo) return;
         const dur = (previewVideo.duration && isFinite(previewVideo.duration))
             ? previewVideo.duration
             : (window.PlayerEngine.videoDuration || targetSec);
         const clipLen = Math.min(targetSec, dur);
-        let anchorStart = window.PlayerEngine.userHasTrimmed
-            ? (window.PlayerEngine.trimStart || 0)
-            : (previewVideo.currentTime || 0);
+        let anchorStart = window.PlayerEngine.trimStart || 0;
         if (anchorStart + clipLen > dur) {
             anchorStart = Math.max(0, dur - clipLen);
         }
@@ -492,9 +1003,11 @@ window.PlayerEngine = {
         window.PlayerEngine.trimEnd = Math.min(dur, anchorStart + clipLen);
         window.PlayerEngine.userHasTrimmed = true;
         window.PlayerEngine._allowPlayOutsideTrim = false;
+        window.PlayerEngine._stoppedAtClipEnd = false;
         previewVideo.currentTime = window.PlayerEngine.trimStart;
         updateJianyingTrimUI();
         updateJianyingPlayheadUI();
+        saveMediaPlayStateNow(true);
     };
 
     function updateJianyingPlayheadUI() {
@@ -504,9 +1017,14 @@ window.PlayerEngine = {
         const pct = Math.max(0, Math.min(100, (cur / dur) * 100));
         if (jyPlayhead) jyPlayhead.style.left = pct + '%';
         if (jyDispCur) jyDispCur.textContent = window.PlayerEngine.secToMinSec(cur, true);
+        if (typeof window.__onLiveVideoProgressSync === 'function') {
+            try {
+                window.__onLiveVideoProgressSync(cur, previewVideo.paused);
+            } catch (e) {}
+        }
     }
 
-    function buildJianyingTimeline(vidUrl) {
+    function buildJianyingTimeline(vidUrl, isRestoring = false) {
         const tempVid = document.createElement('video');
         tempVid.src = vidUrl;
         tempVid.muted = true;
@@ -515,19 +1033,39 @@ window.PlayerEngine = {
         tempVid.addEventListener('loadedmetadata', async () => {
             const dur = (tempVid.duration && isFinite(tempVid.duration)) ? tempVid.duration : 10;
             window.PlayerEngine.videoDuration = dur;
-            window.PlayerEngine.trimStart = 0;
-            window.PlayerEngine.trimEnd = dur;
-            window.PlayerEngine.userHasTrimmed = false;
+            let restoredTrim = false;
+            if (isRestoring) {
+                try {
+                    const savedState = JSON.parse(localStorage.getItem('LAYA_LAST_MEDIA_STATE') || 'null');
+                    if (savedState && savedState.userHasTrimmed && isFinite(savedState.trimStart) && isFinite(savedState.trimEnd) && savedState.trimEnd > savedState.trimStart) {
+                        window.PlayerEngine.trimStart = Math.max(0, Math.min(dur - 0.5, Number(savedState.trimStart)));
+                        window.PlayerEngine.trimEnd = Math.min(dur, Math.max(window.PlayerEngine.trimStart + 0.5, Number(savedState.trimEnd)));
+                        window.PlayerEngine.userHasTrimmed = true;
+                        restoredTrim = true;
+                    }
+                } catch (_e) {}
+            }
+            if (!restoredTrim) {
+                window.PlayerEngine.trimStart = 0;
+                window.PlayerEngine.trimEnd = dur;
+                window.PlayerEngine.userHasTrimmed = false;
+            }
             window.PlayerEngine._allowPlayOutsideTrim = false;
 
-            if (dur > 0 && dur <= 15) {
-                syncTopDurationControl(dur);
+            if (dur > 0 && dur <= 300) {
+                const activeSpan = window.PlayerEngine.userHasTrimmed
+                    ? Math.max(0.5, window.PlayerEngine.trimEnd - window.PlayerEngine.trimStart)
+                    : dur;
+                syncTopDurationControl(activeSpan);
             }
 
             renderJianyingRuler(dur);
             renderJianyingWaveform();
             updateJianyingTrimUI();
             updateJianyingPlayheadUI();
+            if (typeof window.PlayerEngine.refreshTimeUI === 'function') {
+                window.PlayerEngine.refreshTimeUI();
+            }
 
             // 提取 8 张轻量帧缩略图铺满胶片轨道，完成后立即释放临时解码器防止主视频卡顿
             const thumbCount = 8;
@@ -546,6 +1084,7 @@ window.PlayerEngine = {
             c.width = 128;
             c.height = Math.round(128 * (vh / vw)) || 72;
             const ctx = c.getContext('2d');
+            const aiFrames = [];
 
             for (let i = 0; i < thumbCount; i++) {
                 if (window.__isExportRecording) break;
@@ -559,12 +1098,16 @@ window.PlayerEngine = {
                             ctx.drawImage(tempVid, 0, 0, c.width, c.height);
                             const dataUrl = c.toDataURL('image/jpeg', 0.6);
                             if (thumbDivs[i]) thumbDivs[i].style.backgroundImage = `url(${dataUrl})`;
-                            if (i === 0 && cropThumbImg) {
+                            if (i === 0 || i === 3 || i === 6) {
                                 const bigC = document.createElement('canvas');
                                 bigC.width = Math.min(480, vw);
                                 bigC.height = Math.round(bigC.width * (vh / vw)) || 270;
                                 bigC.getContext('2d').drawImage(tempVid, 0, 0, bigC.width, bigC.height);
-                                cropThumbImg.src = bigC.toDataURL('image/jpeg', 0.8);
+                                const bigUrl = bigC.toDataURL('image/jpeg', 0.78);
+                                aiFrames.push(bigUrl);
+                                if (i === 0 && cropThumbImg) {
+                                    cropThumbImg.src = bigUrl;
+                                }
                             }
                         } catch (e) {}
                         resolve();
@@ -572,6 +1115,13 @@ window.PlayerEngine = {
                     tempVid.addEventListener('seeked', onSeeked);
                     tempVid.currentTime = seekTime;
                 });
+            }
+
+            window.__lastExtractedVideoFrames = aiFrames;
+            if (!isRestoring && typeof window.onVideoUploadedForLiveAi === 'function') {
+                try {
+                    window.onVideoUploadedForLiveAi(window.__lastUploadedMediaName || '', aiFrames);
+                } catch (e) {}
             }
 
             // 彻底释放临时视频解码器，避免与主预览视频争抢硬件加速管线导致卡顿
@@ -606,6 +1156,7 @@ window.PlayerEngine = {
             jyRangeInitialEnd = window.PlayerEngine.trimEnd || window.PlayerEngine.videoDuration || 1;
             window.PlayerEngine.userHasTrimmed = true;
             window.PlayerEngine._allowPlayOutsideTrim = false;
+            window.PlayerEngine._stoppedAtClipEnd = false;
             jyHandleLeft.classList.add('dragging');
             e.stopPropagation();
             e.preventDefault();
@@ -618,6 +1169,7 @@ window.PlayerEngine = {
             jyRangeInitialEnd = window.PlayerEngine.trimEnd || window.PlayerEngine.videoDuration || 1;
             window.PlayerEngine.userHasTrimmed = true;
             window.PlayerEngine._allowPlayOutsideTrim = true;
+            window.PlayerEngine._stoppedAtClipEnd = false;
             jyHandleRight.classList.add('dragging');
             e.stopPropagation();
             e.preventDefault();
@@ -628,6 +1180,7 @@ window.PlayerEngine = {
             if (e.target === jyHandleLeft || e.target === jyHandleRight || (jyHandleLeft && jyHandleLeft.contains(e.target)) || (jyHandleRight && jyHandleRight.contains(e.target))) {
                 return;
             }
+            window.PlayerEngine._stoppedAtClipEnd = false;
             const dur = window.PlayerEngine.videoDuration || previewVideo.duration || 1;
             const curStart = window.PlayerEngine.trimStart || 0;
             const curEnd = window.PlayerEngine.trimEnd || dur;
@@ -649,6 +1202,7 @@ window.PlayerEngine = {
         jyPlayhead.addEventListener('mousedown', (e) => {
             jyDragMode = 'playhead';
             window.PlayerEngine._allowPlayOutsideTrim = true;
+            window.PlayerEngine._stoppedAtClipEnd = false;
             e.stopPropagation();
             e.preventDefault();
         });
@@ -657,12 +1211,14 @@ window.PlayerEngine = {
         jyTrackMain.addEventListener('mousedown', (e) => {
             if (e.target === jyHandleLeft || e.target === jyHandleRight) return;
             jyDragMode = 'playhead';
+            window.PlayerEngine._stoppedAtClipEnd = false;
             const t = getTrackTimeFromClientX(e.clientX);
             const range = window.PlayerEngine.getTrimRange();
             window.PlayerEngine._allowPlayOutsideTrim = (t < range.start || t >= range.end - 0.1);
             if (previewVideo && window.PlayerEngine.isVideoMode) {
                 previewVideo.currentTime = t;
                 updateJianyingPlayheadUI();
+                syncPreviewVideoProgress();
             }
         });
     }
@@ -748,6 +1304,7 @@ window.PlayerEngine = {
                 updateJianyingPlayheadUI();
             }
         }
+        saveMediaPlayStateNow(true);
     });
 
     if (jyBtnPlay) {
@@ -774,7 +1331,9 @@ window.PlayerEngine = {
             }
             window.PlayerEngine.userHasTrimmed = true;
             window.PlayerEngine._allowPlayOutsideTrim = false;
+            window.PlayerEngine._stoppedAtClipEnd = false;
             updateJianyingTrimUI();
+            saveMediaPlayStateNow(true);
             const clipDur = (window.PlayerEngine.trimEnd - window.PlayerEngine.trimStart).toFixed(1);
             toast(`✂️ 已设起点 ${window.PlayerEngine.secToMinSec(window.PlayerEngine.trimStart, true)}（当前区间 ${clipDur}s）`);
         });
@@ -804,9 +1363,11 @@ window.PlayerEngine = {
             }
             window.PlayerEngine.userHasTrimmed = true;
             window.PlayerEngine._allowPlayOutsideTrim = false;
+            window.PlayerEngine._stoppedAtClipEnd = false;
             previewVideo.currentTime = window.PlayerEngine.trimStart;
             updateJianyingTrimUI();
             updateJianyingPlayheadUI();
+            saveMediaPlayStateNow(true);
             const clipDur = (window.PlayerEngine.trimEnd - window.PlayerEngine.trimStart).toFixed(1);
             toast(`✂️ 已设终点 ${window.PlayerEngine.secToMinSec(window.PlayerEngine.trimEnd, true)}（共截取 ${clipDur}s）`);
         });
@@ -818,15 +1379,21 @@ window.PlayerEngine = {
             window.PlayerEngine.trimEnd = window.PlayerEngine.videoDuration || previewVideo.duration || 1;
             window.PlayerEngine.userHasTrimmed = false;
             window.PlayerEngine._allowPlayOutsideTrim = false;
+            window.PlayerEngine._stoppedAtClipEnd = false;
             updateJianyingTrimUI();
+            saveMediaPlayStateNow(true);
             toast('✂️ 已恢复完整视频导出区间');
         });
     }
-    if (jyBtnMute) {
-        jyBtnMute.addEventListener('click', () => {
-            setVideoSoundMuted(!previewVideo.muted, true);
+    [jyBtnMute, jyBtnMuteRight, jyBtnMuteToolbar].forEach(btn => {
+        if (!btn) return;
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleTimelineMuteButton();
+            btn.blur();
         });
-    }
+    });
 
     /* ==========================================================================
        2.8 取景边框横竖自由切换 (竖着框 9:16 / 横着框 16:9) & 全屏观看联动
@@ -840,7 +1407,7 @@ window.PlayerEngine = {
         if (btnCropOrientPort) btnCropOrientPort.classList.toggle('active', orient === 'port');
         if (btnCropOrientLand) btnCropOrientLand.classList.toggle('active', orient === 'land');
         if (selCropOrient && selCropOrient.value !== orient) selCropOrient.value = orient;
-        if (swDyLandBox) swDyLandBox.checked = (orient === 'land');
+        if (isPortMode && swDyLandBox) swDyLandBox.checked = (orient === 'land');
 
         if (isPortMode) {
             renderTarget.classList.remove('land-port-box');
@@ -864,26 +1431,21 @@ window.PlayerEngine = {
     window.PlayerEngine.checkMediaAspect = checkMediaAspect;
 
     function ensureGreenBoxMovable() {
-        const dims = window.PlayerEngine.getMediaNaturalDimensions();
-        const isLandMedia = dims.width >= dims.height;
-        const orient = window.PlayerEngine.cropOrient || 'land';
-        const sameOrient = (isLandMedia && orient === 'land') || (!isLandMedia && orient === 'port');
-        const curScale = parseFloat(inMediaScale.value) || 100;
-        if (sameOrient && curScale <= 105) {
-            inMediaScale.value = 120;
-        }
+        // 默认保持 100% 最大化撑满可用取景范围（拖拽绿框时由 startGreenBoxDrag 自动按需解锁移动）
     }
 
     function setCropOrientation(orient, showMsg = false) {
         window.PlayerEngine.cropOrient = (orient === 'port') ? 'port' : 'land';
+        if (inMediaScale) inMediaScale.value = 100;
+        if (inPosX) inPosX.value = 50;
+        if (inPosY) inPosY.value = 50;
         checkMediaAspect();
-        ensureGreenBoxMovable();
         updateTransform();
         setTimeout(updateTransform, 50);
         if (showMsg) {
             toast(orient === 'port'
-                ? '📱 已切换为：竖着取景框 (9:16)，可直接拖动绿框调整构图！'
-                : '🖼️ 已切换为：横着取景框 (16:9)，可直接拖动绿框调整构图！');
+                ? '📱 已切换为：竖着取景框 (9:16)，已默认最大化！'
+                : '🖼️ 已切换为：横着取景框 (16:9)，已默认最大化！');
         }
         if (typeof window.triggerSaveStorage === 'function') window.triggerSaveStorage();
     }
@@ -901,17 +1463,13 @@ window.PlayerEngine = {
 
     previewVideo.addEventListener('loadedmetadata', () => {
         const isPortMode = renderTarget.classList.contains('mode-mobile-port');
-        const isLandscapeVid = (previewVideo.videoWidth || 0) >= (previewVideo.videoHeight || 1);
-        if (isPortMode) {
-            if (isLandscapeVid) {
-                window.PlayerEngine.cropOrient = 'land';
-                if (swDyLandBox) swDyLandBox.checked = true;
-            } else {
-                window.PlayerEngine.cropOrient = (swDyLandBox && swDyLandBox.checked) ? 'land' : 'port';
-            }
-        }
+        // 严格跟随当前画幅模式：手机竖屏默认竖屏取景框 (9:16)，横屏模式默认横屏取景框 (16:9)，且默认最大化 (100%)
+        window.PlayerEngine.cropOrient = isPortMode ? 'port' : 'land';
+        if (isPortMode && swDyLandBox) swDyLandBox.checked = false;
+        if (inMediaScale) inMediaScale.value = 100;
+        if (inPosX) inPosX.value = 50;
+        if (inPosY) inPosY.value = 50;
         checkMediaAspect();
-        ensureGreenBoxMovable();
         updateTransform();
         const realDur = (previewVideo.duration && isFinite(previewVideo.duration) && previewVideo.duration > 0)
             ? previewVideo.duration
@@ -997,6 +1555,7 @@ window.PlayerEngine = {
     function ensureVideoPlayingIfActive(forceResume = false) {
         if (!window.PlayerEngine.isVideoMode || !previewVideo || !previewVideo.src) return;
         if (window.__isExportRecording || window.__isOcrScanning) return;
+        if (window.PlayerEngine._stoppedAtClipEnd) return;
         if (forceResume) {
             window.PlayerEngine._userExplicitlyPaused = false;
         }
@@ -1006,12 +1565,18 @@ window.PlayerEngine = {
             if (previewVideo.currentTime < range.start || previewVideo.currentTime >= range.end - 0.05) {
                 try { previewVideo.currentTime = range.start; } catch (e) {}
             }
+            previewVideo.muted = !!userExplicitlyMuted;
+            previewVideo.volume = currentVolume;
             previewVideo.play().then(() => {
+                _tempAutoplayBlocked = false;
                 updatePlayStateUI(true);
-            }).catch(() => {
-                previewVideo.muted = true;
-                syncSoundUI(true);
-                previewVideo.play().then(() => updatePlayStateUI(true)).catch(() => {});
+            }).catch((err) => {
+                if (err && err.name === 'NotAllowedError' && !userExplicitlyMuted) {
+                    _tempAutoplayBlocked = true;
+                    previewVideo.muted = true;
+                    armFirstGestureAutoUnmute();
+                    previewVideo.play().then(() => updatePlayStateUI(true)).catch(() => {});
+                }
             });
         }
     }
@@ -1026,8 +1591,12 @@ window.PlayerEngine = {
         }
         if (previewVideo.paused) {
             window.PlayerEngine._userExplicitlyPaused = false;
+            window.PlayerEngine._stoppedAtClipEnd = false;
+            _tempAutoplayBlocked = false;
+            previewVideo.muted = !!userExplicitlyMuted;
+            previewVideo.volume = currentVolume;
             const range = window.PlayerEngine.getTrimRange();
-            if (previewVideo.currentTime < range.start || previewVideo.currentTime >= range.end - 0.05) {
+            if (previewVideo.currentTime < range.start || previewVideo.currentTime >= range.end - 0.08) {
                 previewVideo.currentTime = range.start;
             }
             previewVideo.play().then(() => updatePlayStateUI(true)).catch(console.warn);
@@ -1039,6 +1608,52 @@ window.PlayerEngine = {
     }
     window.PlayerEngine.togglePlayback = togglePlayback;
 
+    // ★ 全局空格键（Space）独占播放/暂停控制：
+    // 除了正在文字输入框（textarea / 文本类 input / contenteditable）打字以外，
+    // 无论当前焦点停留在哪个按钮、开关、下拉框或滑块上，按空格键一律禁止触发其他控件或滚动页面，只能用于视频播放和暂停！
+    function isActivelyTypingText(el) {
+        if (!el || !el.tagName) return false;
+        const tag = el.tagName.toUpperCase();
+        if (tag === 'TEXTAREA') return !el.readOnly && !el.disabled;
+        if (el.isContentEditable) return true;
+        if (tag === 'INPUT') {
+            const tp = String(el.type || 'text').toLowerCase();
+            const textTypes = ['text', 'password', 'search', 'url', 'email', 'tel', 'number'];
+            return textTypes.includes(tp) && !el.readOnly && !el.disabled;
+        }
+        return false;
+    }
+
+    window.addEventListener('keydown', (e) => {
+        const isSpace = (e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar');
+        if (!isSpace) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const activeEl = document.activeElement;
+        if (isActivelyTypingText(e.target) || isActivelyTypingText(activeEl)) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        // 若焦点停留在按钮/勾选框/下拉框/滑块上，立即移出焦点，防止松开空格时误点按钮
+        if (activeEl && activeEl !== document.body && typeof activeEl.blur === 'function' && !isActivelyTypingText(activeEl)) {
+            try { activeEl.blur(); } catch (_err) {}
+        }
+
+        if (e.repeat || window.__isExportRecording) return;
+        togglePlayback();
+    }, true);
+
+    window.addEventListener('keyup', (e) => {
+        const isSpace = (e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar');
+        if (!isSpace) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (isActivelyTypingText(e.target) || isActivelyTypingText(document.activeElement)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+    }, true);
+
     if (btnTogglePlayback) btnTogglePlayback.addEventListener('click', togglePlayback);
     if (btnBotPlayState) btnBotPlayState.addEventListener('click', togglePlayback);
     if (mBtnTogglePlay) mBtnTogglePlay.addEventListener('click', togglePlayback);
@@ -1046,7 +1661,7 @@ window.PlayerEngine = {
     if (dylBtnCenterPlay) dylBtnCenterPlay.addEventListener('click', togglePlayback);
 
     /* ==========================================================================
-       4. 三端时间码、随机总时长与双向同步系统
+       4. 三端时间码、虚拟超长总时长进度条与播完即停同步系统
        ========================================================================== */
     const swMSyncVideoTime = document.getElementById('sw-m-sync-video-time');
     const inMStartTime = document.getElementById('in-m-start-time');
@@ -1055,20 +1670,57 @@ window.PlayerEngine = {
     const txtMProgress = document.getElementById('txt-m-progress');
     const inMBuffer = document.getElementById('in-m-buffer');
     const txtMBuffer = document.getElementById('txt-m-buffer');
+    const inDylStartTime = document.getElementById('in-dyl-start-time');
+    const inDylTotalTime = document.getElementById('in-dyl-total-time');
+    const inDylProgress = document.getElementById('in-dyl-progress');
+    const txtDylProgress = document.getElementById('txt-dyl-progress');
+    const txtVirtualRangeWeb = document.getElementById('txt-virtual-range-web');
+    const txtVirtualRangeM = document.getElementById('txt-virtual-range-m');
+    const txtVirtualRangeDyl = document.getElementById('txt-virtual-range-dyl');
     const btnRandomTime = document.getElementById('btn-random-time');
+
+    function getActiveClipSpanSec() {
+        if (window.PlayerEngine.isVideoMode && previewVideo) {
+            const range = window.PlayerEngine.getTrimRange();
+            if (range && range.duration > 0) {
+                return Math.max(1, Math.round(range.duration));
+            }
+        }
+        return 20;
+    }
+
+    function updateVirtualRangeHintUI(baseStartSec, totalSec) {
+        const clipSpan = getActiveClipSpanSec();
+        const endSec = Math.min(totalSec, baseStartSec + clipSpan);
+        const startStr = window.PlayerEngine.secToTime(baseStartSec);
+        const endStr = window.PlayerEngine.secToTime(endSec);
+        const totalStr = window.PlayerEngine.secToTime(totalSec);
+        const msg = `虚拟播放范围：${startStr} ～ ${endStr}（片段 ${clipSpan}秒 / 总长 ${totalStr}，走完即停）`;
+        if (txtVirtualRangeWeb) txtVirtualRangeWeb.textContent = msg;
+        if (txtVirtualRangeM) txtVirtualRangeM.textContent = msg;
+        if (txtVirtualRangeDyl) txtVirtualRangeDyl.textContent = msg;
+    }
 
     function syncAllProgressBars(pct) {
         const clamped = Math.min(100, Math.max(0, Number(pct) || 0));
-        const widthStr = clamped.toFixed(2) + '%';
-        const intVal = Math.round(clamped);
+        const widthStr = clamped.toFixed(3) + '%';
+        const sliderVal = Number(clamped.toFixed(1));
+        const labelStr = (clamped % 1 === 0 ? Math.round(clamped) : clamped.toFixed(1).replace(/\.0$/, '')) + '%';
         if (dispProgressBar) dispProgressBar.style.width = widthStr;
         if (mDispProgress) mDispProgress.style.width = widthStr;
         if (dyTinyFill) dyTinyFill.style.width = widthStr;
         if (dylProgressFill) dylProgressFill.style.width = widthStr;
-        if (inProgress) inProgress.value = intVal;
-        if (inMProgress) inMProgress.value = intVal;
-        if (txtProgress) txtProgress.textContent = intVal + '%';
-        if (txtMProgress) txtMProgress.textContent = intVal + '%';
+        if (inProgress) inProgress.value = sliderVal;
+        if (inMProgress) inMProgress.value = sliderVal;
+        if (inDylProgress) inDylProgress.value = sliderVal;
+        if (txtProgress) txtProgress.textContent = labelStr;
+        if (txtMProgress) txtMProgress.textContent = labelStr;
+        if (txtDylProgress) txtDylProgress.textContent = labelStr;
+
+        const curBuf = inBuffer ? (parseFloat(inBuffer.value) || 0) : 68;
+        if (curBuf < clamped + 2) {
+            syncAllBufferBars(Math.min(100, Math.round(clamped + 12)));
+        }
     }
 
     function syncAllBufferBars(pct) {
@@ -1083,9 +1735,14 @@ window.PlayerEngine = {
         if (txtMBuffer) txtMBuffer.textContent = widthStr;
     }
 
-    function refreshTimeUI() {
-        const s = window.PlayerEngine.timeToSec(inStartTime.value);
-        const t = window.PlayerEngine.timeToSec(inTotalTime.value) || 1;
+    function refreshTimeUI(overrideCurSec = null) {
+        const baseStart = window.PlayerEngine.timeToSec(inStartTime ? inStartTime.value : '00:04:07');
+        const clipSpan = getActiveClipSpanSec();
+        const rawTotal = window.PlayerEngine.timeToSec(inTotalTime ? inTotalTime.value : '02:06:21');
+        const t = Math.max(baseStart + clipSpan, rawTotal || 7200);
+        const s = (overrideCurSec !== null && isFinite(overrideCurSec))
+            ? Math.max(0, Math.floor(overrideCurSec))
+            : baseStart;
         if (dispTime) {
             dispTime.textContent = `${window.PlayerEngine.secToTime(s)} / ${window.PlayerEngine.secToTime(t)}`;
         }
@@ -1093,51 +1750,67 @@ window.PlayerEngine = {
             mDispTime.textContent = `${window.PlayerEngine.secToShortTime(s)} / ${window.PlayerEngine.secToShortTime(t)}`;
         }
         if (dylDispCur) {
-            dylDispCur.textContent = window.PlayerEngine.secToMinSec(s % 3600, false);
+            dylDispCur.textContent = window.PlayerEngine.formatVirtualTimeForDyl(s, t);
         }
         if (dylDispDur) {
-            dylDispDur.textContent = window.PlayerEngine.secToMinSec(Math.min(3599, t), false);
+            dylDispDur.textContent = window.PlayerEngine.formatVirtualTimeForDyl(t, t);
         }
+        updateVirtualRangeHintUI(baseStart, t);
     }
     window.PlayerEngine.refreshTimeUI = refreshTimeUI;
 
-    function applyStartAndTotalTime(startStr, totalStr, save = true) {
+    function applyStartAndTotalTime(startStr, totalStr, save = true, isTyping = false) {
         if (startStr !== null && startStr !== undefined) {
-            if (inStartTime) inStartTime.value = startStr;
-            if (inMStartTime) inMStartTime.value = startStr;
+            if (inStartTime && inStartTime.value !== startStr) inStartTime.value = startStr;
+            if (inMStartTime && inMStartTime.value !== startStr) inMStartTime.value = startStr;
+            if (inDylStartTime && inDylStartTime.value !== startStr) inDylStartTime.value = startStr;
         }
         if (totalStr !== null && totalStr !== undefined) {
-            if (inTotalTime) inTotalTime.value = totalStr;
-            if (inMTotalTime) inMTotalTime.value = totalStr;
+            if (inTotalTime && inTotalTime.value !== totalStr) inTotalTime.value = totalStr;
+            if (inMTotalTime && inMTotalTime.value !== totalStr) inMTotalTime.value = totalStr;
+            if (inDylTotalTime && inDylTotalTime.value !== totalStr) inDylTotalTime.value = totalStr;
         }
-        refreshTimeUI();
-        let startSec = window.PlayerEngine.timeToSec(inStartTime.value);
-        const totalSec = window.PlayerEngine.timeToSec(inTotalTime.value);
+        const wasStoppedAtClipEnd = !!window.PlayerEngine._stoppedAtClipEnd;
+        window.PlayerEngine._stoppedAtClipEnd = false;
+        const clipSpan = getActiveClipSpanSec();
+        let startSec = window.PlayerEngine.timeToSec(inStartTime ? inStartTime.value : '00:04:07');
+        let totalSec = window.PlayerEngine.timeToSec(inTotalTime ? inTotalTime.value : '02:06:21');
         if (totalSec > 0) {
-            if (startSec >= totalSec * 0.96) {
-                startSec = Math.max(5, Math.floor(totalSec * 0.28));
+            if (!isTyping && startSec > Math.max(0, totalSec - clipSpan)) {
+                startSec = Math.max(0, totalSec - clipSpan);
                 const fixedStart = window.PlayerEngine.secToTime(startSec);
                 if (inStartTime) inStartTime.value = fixedStart;
                 if (inMStartTime) inMStartTime.value = fixedStart;
-                refreshTimeUI();
+                if (inDylStartTime) inDylStartTime.value = fixedStart;
             }
-            const pct = Math.min(100, Math.max(0, (startSec / totalSec) * 100));
+            const effTotal = Math.max(startSec + clipSpan, totalSec);
+            if ((startStr !== null && startStr !== undefined || wasStoppedAtClipEnd) && window.PlayerEngine.isVideoMode && previewVideo) {
+                const range = window.PlayerEngine.getTrimRange();
+                try { previewVideo.currentTime = range.start; } catch (e) {}
+                updateJianyingPlayheadUI();
+                if (!isTyping && wasStoppedAtClipEnd && previewVideo.paused) {
+                    previewVideo.play().then(() => updatePlayStateUI(true)).catch(() => {});
+                }
+            }
+            const pct = Math.min(100, Math.max(0, (startSec / effTotal) * 100));
             syncAllProgressBars(pct);
         }
+        refreshTimeUI(startSec);
         if (save && typeof window.triggerSaveStorage === 'function') {
             window.triggerSaveStorage();
         }
     }
 
     function randomizeStartTimeOnly(showMsg = false) {
-        const totalSec = window.PlayerEngine.timeToSec(inTotalTime ? inTotalTime.value : '01:54:21') || 6861;
-        const maxStart = Math.max(15, Math.floor(totalSec * 0.78));
-        const randomStartSec = Math.floor(15 + Math.random() * (maxStart - 15));
+        const clipSpan = getActiveClipSpanSec();
+        const totalSec = Math.max(clipSpan + 60, window.PlayerEngine.timeToSec(inTotalTime ? inTotalTime.value : '01:54:21') || 6861);
+        const maxStart = Math.max(15, Math.min(totalSec - clipSpan, Math.floor(totalSec * 0.82)));
+        const randomStartSec = Math.floor(15 + Math.random() * Math.max(1, maxStart - 15));
         const formattedStart = window.PlayerEngine.secToTime(randomStartSec);
         const curTotalStr = inTotalTime ? inTotalTime.value : '01:54:21';
-        applyStartAndTotalTime(formattedStart, curTotalStr, true);
+        applyStartAndTotalTime(formattedStart, curTotalStr, true, false);
         if (showMsg) {
-            toast(`已随机切换起始时间：${window.PlayerEngine.secToShortTime(randomStartSec)}`);
+            toast(`已随机切换起始时间：${window.PlayerEngine.secToTime(randomStartSec)}（走 ${clipSpan}秒后停在 ${window.PlayerEngine.secToTime(randomStartSec + clipSpan)}）`);
         }
     }
     window.PlayerEngine.randomizeStartTimeOnly = randomizeStartTimeOnly;
@@ -1148,24 +1821,25 @@ window.PlayerEngine = {
         const randomTotalSec = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
         const formattedTotal = window.PlayerEngine.secToTime(randomTotalSec);
         const curStartStr = inStartTime ? inStartTime.value : '00:04:07';
-        applyStartAndTotalTime(curStartStr, formattedTotal, showMsg);
+        applyStartAndTotalTime(curStartStr, formattedTotal, showMsg, false);
         if (showMsg) {
-            toast(`已随机切换结尾总时长：${window.PlayerEngine.secToShortTime(randomTotalSec)}`);
+            toast(`已随机切换结尾总时长：${window.PlayerEngine.secToTime(randomTotalSec)}`);
         }
     }
     window.PlayerEngine.randomizeDuration = randomizeDuration;
 
     function randomizeBothStartAndTotalTime(showMsg = false) {
+        const clipSpan = getActiveClipSpanSec();
         const minSec = 1 * 3600 + 20 * 60;
         const maxSec = 2 * 3600 + 30 * 60;
         const randomTotalSec = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
         const formattedTotal = window.PlayerEngine.secToTime(randomTotalSec);
-        const maxStart = Math.max(15, Math.floor(randomTotalSec * 0.65));
-        const randomStartSec = Math.floor(15 + Math.random() * (maxStart - 15));
+        const maxStart = Math.max(15, Math.min(randomTotalSec - clipSpan, Math.floor(randomTotalSec * 0.78)));
+        const randomStartSec = Math.floor(15 + Math.random() * Math.max(1, maxStart - 15));
         const formattedStart = window.PlayerEngine.secToTime(randomStartSec);
-        applyStartAndTotalTime(formattedStart, formattedTotal, true);
+        applyStartAndTotalTime(formattedStart, formattedTotal, true, false);
         if (showMsg) {
-            toast(`已随机切换时间：${window.PlayerEngine.secToShortTime(randomStartSec)} / ${window.PlayerEngine.secToShortTime(randomTotalSec)}`);
+            toast(`已随机切换时间区间：${window.PlayerEngine.secToTime(randomStartSec)} ～ ${window.PlayerEngine.secToTime(randomStartSec + clipSpan)} / 总长 ${window.PlayerEngine.secToTime(randomTotalSec)}`);
         }
     }
     window.PlayerEngine.randomizeBothStartAndTotalTime = randomizeBothStartAndTotalTime;
@@ -1174,7 +1848,9 @@ window.PlayerEngine = {
         'btn-random-start-time',
         'btn-random-start-time-link',
         'btn-random-m-start-time',
-        'btn-random-m-start-time-link'
+        'btn-random-m-start-time-link',
+        'btn-random-dyl-start-time',
+        'btn-random-dyl-start-time-link'
     ].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
@@ -1189,7 +1865,9 @@ window.PlayerEngine = {
         'btn-random-total-time',
         'btn-random-total-time-link',
         'btn-random-m-total-time',
-        'btn-random-m-total-time-link'
+        'btn-random-m-total-time-link',
+        'btn-random-dyl-total-time',
+        'btn-random-dyl-total-time-link'
     ].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
@@ -1225,39 +1903,47 @@ window.PlayerEngine = {
         });
     }
 
-    if (inStartTime) {
-        inStartTime.addEventListener('input', (e) => applyStartAndTotalTime(e.target.value, null, true));
-    }
-    if (inMStartTime) {
-        inMStartTime.addEventListener('input', (e) => applyStartAndTotalTime(e.target.value, null, true));
-    }
-    if (inTotalTime) {
-        inTotalTime.addEventListener('input', (e) => applyStartAndTotalTime(null, e.target.value, true));
-    }
-    if (inMTotalTime) {
-        inMTotalTime.addEventListener('input', (e) => applyStartAndTotalTime(null, e.target.value, true));
-    }
+    [inStartTime, inMStartTime, inDylStartTime].forEach(inp => {
+        if (!inp) return;
+        inp.addEventListener('input', (e) => applyStartAndTotalTime(e.target.value, null, true, true));
+        inp.addEventListener('change', (e) => applyStartAndTotalTime(e.target.value, null, true, false));
+    });
+    [inTotalTime, inMTotalTime, inDylTotalTime].forEach(inp => {
+        if (!inp) return;
+        inp.addEventListener('input', (e) => applyStartAndTotalTime(null, e.target.value, true, true));
+        inp.addEventListener('change', (e) => applyStartAndTotalTime(null, e.target.value, true, false));
+    });
 
     function handleProgressSliderInput(val, seekVideo = true) {
         const numVal = Math.min(100, Math.max(0, parseFloat(val) || 0));
-        syncAllProgressBars(numVal);
-        if (seekVideo && window.PlayerEngine.isVideoMode && previewVideo) {
-            const vidDur = (previewVideo.duration && isFinite(previewVideo.duration) && previewVideo.duration > 0)
-                ? previewVideo.duration
-                : (window.PlayerEngine.videoDuration || 0);
-            if (vidDur > 0) {
-                try {
-                    previewVideo.currentTime = (numVal / 100) * vidDur;
-                } catch (e) {}
-                updateJianyingPlayheadUI();
-            }
-        }
-        const total = window.PlayerEngine.timeToSec(inTotalTime.value) || 7581;
-        const newSec = Math.round((numVal / 100) * total);
+        const clipSpan = getActiveClipSpanSec();
+        const total = Math.max(clipSpan + 10, window.PlayerEngine.timeToSec(inTotalTime ? inTotalTime.value : '02:06:21') || 7581);
+        const maxStartSec = Math.max(0, total - clipSpan);
+        const newSec = Math.min(maxStartSec, Math.max(0, Math.round((numVal / 100) * total)));
+        const actualPct = (newSec / total) * 100;
         const newStartStr = window.PlayerEngine.secToTime(newSec);
+
         if (inStartTime) inStartTime.value = newStartStr;
         if (inMStartTime) inMStartTime.value = newStartStr;
-        refreshTimeUI();
+        if (inDylStartTime) inDylStartTime.value = newStartStr;
+
+        const wasStoppedAtClipEnd = !!window.PlayerEngine._stoppedAtClipEnd;
+        window.PlayerEngine._stoppedAtClipEnd = false;
+
+        if (seekVideo && window.PlayerEngine.isVideoMode && previewVideo) {
+            const range = window.PlayerEngine.getTrimRange();
+            try {
+                previewVideo.currentTime = range.start;
+            } catch (e) {}
+            updateJianyingPlayheadUI();
+            if (wasStoppedAtClipEnd && previewVideo.paused) {
+                window.PlayerEngine._userExplicitlyPaused = false;
+                previewVideo.play().then(() => updatePlayStateUI(true)).catch(() => {});
+            }
+        }
+
+        syncAllProgressBars(actualPct);
+        refreshTimeUI(newSec);
         if (typeof window.triggerSaveStorage === 'function') window.triggerSaveStorage();
     }
 
@@ -1266,6 +1952,9 @@ window.PlayerEngine = {
     }
     if (inMProgress) {
         inMProgress.addEventListener('input', (e) => handleProgressSliderInput(e.target.value));
+    }
+    if (inDylProgress) {
+        inDylProgress.addEventListener('input', (e) => handleProgressSliderInput(e.target.value));
     }
 
     if (inBuffer) {
@@ -1281,59 +1970,39 @@ window.PlayerEngine = {
         });
     }
 
-    if (progressClickBar) {
-        progressClickBar.addEventListener('click', (e) => {
-            const rect = progressClickBar.getBoundingClientRect();
-            const clickX = e.clientX - rect.left;
-            const pct = Math.min(100, Math.max(0, Math.round((clickX / rect.width) * 100)));
-            handleProgressSliderInput(pct);
-        });
-    }
-
-    if (mProgressContainer) {
-        mProgressContainer.addEventListener('click', (e) => {
-            const rect = mProgressContainer.getBoundingClientRect();
-            const clickX = e.clientX - rect.left;
-            const pct = Math.min(100, Math.max(0, Math.round((clickX / rect.width) * 100)));
-            handleProgressSliderInput(pct);
-        });
-    }
-
-    if (dylProgressWrap) {
-        dylProgressWrap.addEventListener('click', (e) => {
-            const rect = dylProgressWrap.getBoundingClientRect();
-            const clickX = e.clientX - rect.left;
-            const pct = Math.min(100, Math.max(0, Math.round((clickX / rect.width) * 100)));
-            handleProgressSliderInput(pct);
-        });
-    }
-
-    const dyTinyProgressbarEl = document.getElementById('dy-tiny-progressbar') || document.querySelector('.dy-tiny-progressbar');
-    if (dyTinyProgressbarEl) {
-        let isScrubbingDyBar = false;
-        const scrubDyBarAt = (clientX) => {
-            const rect = dyTinyProgressbarEl.getBoundingClientRect();
+    // 支持在电脑端、手机横屏、竖屏全屏观看及竖屏底部的进度条上直接点击或按住鼠标拖动定位虚拟起始时间
+    function bindStageProgressBarScrub(barEl) {
+        if (!barEl) return;
+        let isScrubbing = false;
+        const scrubAt = (clientX) => {
+            const rect = barEl.getBoundingClientRect();
             if (!rect.width) return;
             const pct = Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100));
             handleProgressSliderInput(pct, true);
         };
-        dyTinyProgressbarEl.addEventListener('mousedown', (e) => {
-            isScrubbingDyBar = true;
-            scrubDyBarAt(e.clientX);
+        barEl.addEventListener('mousedown', (e) => {
+            isScrubbing = true;
+            scrubAt(e.clientX);
             e.stopPropagation();
         });
         window.addEventListener('mousemove', (e) => {
-            if (!isScrubbingDyBar) return;
-            scrubDyBarAt(e.clientX);
+            if (!isScrubbing) return;
+            scrubAt(e.clientX);
         });
         window.addEventListener('mouseup', () => {
-            isScrubbingDyBar = false;
+            isScrubbing = false;
         });
-        dyTinyProgressbarEl.addEventListener('click', (e) => {
-            scrubDyBarAt(e.clientX);
+        barEl.addEventListener('click', (e) => {
+            scrubAt(e.clientX);
             e.stopPropagation();
         });
     }
+
+    bindStageProgressBarScrub(progressClickBar);
+    bindStageProgressBarScrub(mProgressContainer);
+    bindStageProgressBarScrub(dylProgressWrap);
+    const dyTinyProgressbarEl = document.getElementById('dy-tiny-progressbar') || document.querySelector('.dy-tiny-progressbar');
+    bindStageProgressBarScrub(dyTinyProgressbarEl);
 
     function syncPreviewVideoProgress() {
         if (!window.PlayerEngine.isVideoMode || !previewVideo) return;
@@ -1345,33 +2014,37 @@ window.PlayerEngine = {
             window.SubtitleEngine.onTimeUpdate(previewVideo.currentTime);
         }
 
-        if (!jyDragMode && !previewVideo.paused && !window.PlayerEngine._allowPlayOutsideTrim) {
-            const range = window.PlayerEngine.getTrimRange();
-            if (previewVideo.currentTime >= range.end) {
-                previewVideo.currentTime = range.start;
-            }
-        }
-
-        const vidDur = (previewVideo.duration && isFinite(previewVideo.duration) && previewVideo.duration > 0)
-            ? previewVideo.duration
-            : (window.PlayerEngine.videoDuration || 1);
+        const range = window.PlayerEngine.getTrimRange();
+        const clipDur = Math.max(0.2, range.duration);
         const curVidSec = Math.max(0, previewVideo.currentTime || 0);
+        const baseStart = window.PlayerEngine.timeToSec(inStartTime ? inStartTime.value : '00:04:07');
+        const clipSpanInt = Math.max(1, Math.round(clipDur));
+        const totalSec = Math.max(baseStart + clipSpanInt, window.PlayerEngine.timeToSec(inTotalTime ? inTotalTime.value : '02:06:21') || 7581);
+        const syncOn = !swSyncVideoTime || swSyncVideoTime.checked;
 
-        // 预览播放视频时，底部进度条随上传视频的真实画面时长 (0% -> 100%) 实时丝滑移动
-        const vidPct = Math.min(100, Math.max(0, (curVidSec / vidDur) * 100));
-        syncAllProgressBars(vidPct);
-
-        if (dylDispCur) dylDispCur.textContent = window.PlayerEngine.secToMinSec(curVidSec, false);
-        if (dylDispDur) dylDispDur.textContent = window.PlayerEngine.secToMinSec(vidDur, false);
-
-        if (!swSyncVideoTime || swSyncVideoTime.checked) {
-            const baseStart = window.PlayerEngine.timeToSec(inStartTime.value);
-            const totalSec = window.PlayerEngine.timeToSec(inTotalTime.value) || 7581;
-            const elapsed = Math.floor(curVidSec);
-            const curSec = baseStart + elapsed;
-            if (dispTime) dispTime.textContent = `${window.PlayerEngine.secToTime(curSec)} / ${window.PlayerEngine.secToTime(totalSec)}`;
-            if (mDispTime) mDispTime.textContent = `${window.PlayerEngine.secToShortTime(curSec)} / ${window.PlayerEngine.secToShortTime(totalSec)}`;
+        // ★ 当上传的 20 秒视频片段走完对应范围（例如 01:20:20 走到 01:20:40）后，立即停止在该结束秒数，不再循环重头跑
+        if (!jyDragMode && !window.PlayerEngine._allowPlayOutsideTrim && (window.PlayerEngine._stoppedAtClipEnd || (!previewVideo.paused && curVidSec >= range.end - 0.03))) {
+            if (!previewVideo.paused) {
+                window.PlayerEngine._stoppedAtClipEnd = true;
+                window.PlayerEngine._userExplicitlyPaused = true;
+                try { previewVideo.pause(); } catch (e) {}
+                updatePlayStateUI(false);
+            }
+            const endVirtualSec = syncOn ? (baseStart + clipSpanInt) : baseStart;
+            const endVirtualPct = Math.min(100, Math.max(0, (endVirtualSec / totalSec) * 100));
+            syncAllProgressBars(endVirtualPct);
+            refreshTimeUI(endVirtualSec);
+            return;
         }
+
+        // ★ 播放过程中：进度条严格按照用户设定的超长总时长（如 02:00:00）一秒一秒走过这 20 秒所在的区间，绝不变成 00:00~00:20
+        const elapsedInClip = Math.min(clipDur, Math.max(0, curVidSec - range.start));
+        const curVirtualSecFloat = syncOn ? (baseStart + elapsedInClip) : baseStart;
+        const curVirtualSecInt = syncOn ? (baseStart + Math.floor(elapsedInClip)) : baseStart;
+        const virtualPct = Math.min(100, Math.max(0, (curVirtualSecFloat / totalSec) * 100));
+
+        syncAllProgressBars(virtualPct);
+        refreshTimeUI(curVirtualSecInt);
     }
 
     let previewProgRafId = null;
@@ -1385,9 +2058,35 @@ window.PlayerEngine = {
     }
 
     previewVideo.addEventListener('play', () => {
+        window.PlayerEngine._stoppedAtClipEnd = false;
         if (previewProgRafId) cancelAnimationFrame(previewProgRafId);
         previewProgRafId = requestAnimationFrame(tickPreviewProgressRaf);
         updatePlayStateUI(true);
+
+        // 自动探测源视频真实帧率（若源视频为 60fps 则标记 window.__detectedSourceFps = 60，否则默认 30fps）
+        if (typeof previewVideo.requestVideoFrameCallback === 'function' && !previewVideo.__fpsProbed) {
+            previewVideo.__fpsProbed = true;
+            let lastMediaTime = null;
+            const deltas = [];
+            const probeStep = (now, metadata) => {
+                if (window.__isExportRecording || previewVideo.paused) return;
+                if (metadata && typeof metadata.mediaTime === 'number') {
+                    if (lastMediaTime !== null) {
+                        const dt = (metadata.mediaTime - lastMediaTime) / Math.max(0.25, previewVideo.playbackRate || 1);
+                        if (dt > 0.004 && dt < 0.1) deltas.push(dt);
+                    }
+                    lastMediaTime = metadata.mediaTime;
+                }
+                if (deltas.length < 6) {
+                    previewVideo.requestVideoFrameCallback(probeStep);
+                } else {
+                    const avgDt = deltas.reduce((a, b) => a + b, 0) / deltas.length;
+                    const estFps = avgDt > 0 ? (1 / avgDt) : 30;
+                    window.__detectedSourceFps = (estFps >= 48) ? 60 : 30;
+                }
+            };
+            previewVideo.requestVideoFrameCallback(probeStep);
+        }
     });
     previewVideo.addEventListener('pause', () => {
         if (previewProgRafId) {
@@ -1395,8 +2094,8 @@ window.PlayerEngine = {
             previewProgRafId = null;
         }
         syncPreviewVideoProgress();
-        // 若非用户主动点击暂停且非导出/识别过程（例如打开/拖拽评论区弹窗导致容器重排或焦点转移引发浏览器暂停），立即自动恢复播放
-        if (window.PlayerEngine.isVideoMode && !window.PlayerEngine._userExplicitlyPaused && !window.__isExportRecording && !window.__isOcrScanning) {
+        // 若非用户主动点击暂停、非片段自然播完停止、且非导出/识别过程（例如打开评论区弹窗导致重排），才自动恢复播放
+        if (window.PlayerEngine.isVideoMode && !window.PlayerEngine._userExplicitlyPaused && !window.PlayerEngine._stoppedAtClipEnd && !window.__isExportRecording && !window.__isOcrScanning) {
             setTimeout(() => {
                 ensureVideoPlayingIfActive(false);
             }, 16);
@@ -1404,11 +2103,10 @@ window.PlayerEngine = {
     });
     previewVideo.addEventListener('ended', () => {
         if (!window.PlayerEngine.isVideoMode || window.__isExportRecording || window.__isOcrScanning) return;
-        if (!window.PlayerEngine._userExplicitlyPaused) {
-            const range = window.PlayerEngine.getTrimRange();
-            try { previewVideo.currentTime = range.start; } catch (e) {}
-            ensureVideoPlayingIfActive(false);
-        }
+        window.PlayerEngine._stoppedAtClipEnd = true;
+        window.PlayerEngine._userExplicitlyPaused = true;
+        syncPreviewVideoProgress();
+        updatePlayStateUI(false);
     });
     previewVideo.addEventListener('seeked', syncPreviewVideoProgress);
     previewVideo.addEventListener('timeupdate', syncPreviewVideoProgress);
@@ -1428,7 +2126,7 @@ window.PlayerEngine = {
         const fitMode = selCropFit ? selCropFit.value : 'cover';
         const rawScale = parseFloat(inMediaScale.value);
         const scaleVal = Number.isNaN(rawScale) ? 100 : rawScale;
-        const zoom = fitMode === 'cover' ? Math.max(1.02, scaleVal / 100) : (scaleVal / 100);
+        const zoom = fitMode === 'cover' ? Math.max(1.0, scaleVal / 100) : (scaleVal / 100);
         const rawX = parseFloat(inPosX.value);
         const rawY = parseFloat(inPosY.value);
         const xPct = Math.min(100, Math.max(0, Number.isNaN(rawX) ? 50 : rawX));
@@ -1453,8 +2151,8 @@ window.PlayerEngine = {
                 baseH = baseW / mAspect;
             }
         }
-        // ★ 边缘防白边出血量 (bleed=6px)：彻底消除亚像素取整缝隙及原视频自带边缘白线
-        const bleed = fitMode === 'cover' ? 6 : 0;
+        // ★ 边缘防亚像素亮线出血量 (bleed=2px)：既消除亚像素缝隙，又保证 100% 最大化时画面完整不裁边
+        const bleed = fitMode === 'cover' ? 2 : 0;
         const coreW = baseW * zoom;
         const coreH = baseH * zoom;
         const renderW = Math.ceil(coreW + bleed * 2);
@@ -1462,7 +2160,7 @@ window.PlayerEngine = {
         const offX = Math.floor(-bleed + (targetW - coreW) * posX);
         const offY = Math.floor(-bleed + (targetH - coreH) * posY);
         return {
-            mediaW, mediaH, mAspect, cAspect,
+            mediaW, mediaH, mAspect, cAspect, baseW, baseH,
             zoom, scaleVal, posX, posY, xPct, yPct,
             renderW, renderH, offX, offY
         };
@@ -1524,8 +2222,9 @@ window.PlayerEngine = {
         cropWindowBody.style.width = bodyW + 'px';
         cropWindowBody.style.height = bodyH + 'px';
 
-        const visWFrac = Math.min(1, targetW / rect.renderW);
-        const visHFrac = Math.min(1, targetH / rect.renderH);
+        const userZoom = Math.max(1, (rect.scaleVal || 100) / 100);
+        const visWFrac = Math.min(1, targetW / ((rect.baseW || targetW) * userZoom));
+        const visHFrac = Math.min(1, targetH / ((rect.baseH || targetH) * userZoom));
         const boxW = Math.max(24, Math.round(bodyW * visWFrac));
         const boxH = Math.max(24, Math.round(bodyH * visHFrac));
         cropSelectionBox.style.width = boxW + 'px';
@@ -1787,4 +2486,5 @@ window.PlayerEngine = {
 
     refreshTimeUI();
     updateTransform();
+    restorePersistedMediaOnBoot();
 })();

@@ -3,16 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Laya 播放器 · 全真机录屏与截图工作台</title>
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>SuSu 播放器 · 全真机录屏与截图工作台</title>
     <!-- 浏览器标签页图标 (上传到 GitHub Pages 后不再显示地球图标) -->
-    <link rel="icon" href="favicon.png" type="image/png">
-    <!-- 引入官方原生级字体：思源黑体 (Noto Sans SC/TC = Source Han Sans) + San Francisco 同源西文 (Inter) + 安卓西文 (Roboto) -->
+    <link rel="icon" href="favicon.png?v=20261209_v66" type="image/png">
+    <!-- 引入官方原生级字体（异步非阻塞加载，首屏优先使用本机苹方/微软雅黑/思源系统字体秒开，绝不拖慢首屏） -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" crossorigin="anonymous">
-    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
-    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" crossorigin="anonymous">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" crossorigin="anonymous"></noscript>
+    <script defer src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
+    <link rel="stylesheet" href="style.css?v=20261209_v66">
     <style>
         /* ====== 内置加固样式：彻底解决右侧卡片并排歪斜与画质徽标/中央按键美化 ====== */
         .sidebar .tab-panel.active {
@@ -165,8 +169,8 @@
 <!-- 顶部工具导航栏 -->
 <header>
     <div class="brand">
-        <img src="Laya.png" class="brand-logo" id="header-brand-logo" alt="Laya">
-        <span id="txt-app-title">Laya 播放器 · 真机录屏与截图引擎</span>
+        <img src="SuSu.png" class="brand-logo" id="header-brand-logo" alt="SuSu">
+        <span id="txt-app-title">SuSu 播放器 · 真机录屏与截图引擎</span>
     </div>
     <div class="nav-actions">
         <button class="btn btn-preview" id="btn-open-preview">🖥️ 全屏实机预览</button>
@@ -195,7 +199,7 @@
                 <option value="15">录制 15 秒</option>
                 <option value="custom">自定义秒数...</option>
             </select>
-            <input type="number" id="in-custom-sec" value="8" min="1" max="120" style="display: none;" title="输入自定义秒数">
+            <input type="number" id="in-custom-sec" value="10" min="0.5" max="600" step="0.1" style="display: none;" title="输入自定义秒数">
         </div>
         <button class="btn btn-save-vid" id="btn-save-vid">🎥 录屏导出视频</button>
         <button class="btn btn-theme-toggle" id="btn-toggle-theme" title="切换日间/夜间模式（对全部 4 种模式预览与截图/录屏导出生效）">
@@ -213,14 +217,55 @@
             <button class="tab-btn" data-mode="mode-mobile-land">📱 手机横屏影音 (16:9)</button>
             <button class="tab-btn" data-mode="mode-mobile-port">📲 手机竖屏社区 (9:16)</button>
             <button class="tab-btn" data-mode="mode-dy-land" id="tab-btn-dy-land">🔄 竖屏全屏观看 (16:9)</button>
+            <span class="viewport-tabs-sep" aria-hidden="true"></span>
+            <button type="button" class="stage-top-ctrl-btn stage-top-mag-btn" id="btn-top-stage-mag" title="放大整个素材画面查看细节（滚轮缩放 / 按 M 键切换拖动 / 一键重置）">🔍 放大镜 <span id="txt-top-stage-zoom">100%</span></button>
+            <button type="button" class="stage-top-ctrl-btn stage-top-pan-btn" id="btn-top-stage-pan" title="按键盘 M 键或点击此按钮开启/关闭画面拖动查看模式">✋ 拖动(M)</button>
+            <button type="button" class="stage-top-ctrl-btn stage-top-reset-btn" id="btn-top-stage-reset" title="重置整个素材画面缩放为 100% 并恢复居中">↺ 重置</button>
+            <button type="button" class="stage-top-ctrl-btn stage-top-crop-btn" id="btn-top-crop-window" title="点击开启或关闭独立取景框浮窗（支持绿框拖拽/滚轮缩放构图）">📐 独立取景框</button>
         </div>
 
-        <div class="player-stage">
+        <div class="player-stage" id="player-stage">
+            <!-- 全局素材画面放大镜悬浮控制栏（不随画布缩放、不进入截图与录屏导出） -->
+            <div class="stage-magnifier-bar" id="stage-magnifier-bar" data-html2canvas-ignore="true">
+                <button type="button" class="stage-mag-btn stage-mag-toggle" id="btn-stage-mag-toggle" title="点击快速放大/还原整个素材画面（支持鼠标滚轮自由放大缩小）">
+                    <span>🔍 放大镜</span>
+                </button>
+                <button type="button" class="stage-mag-btn stage-mag-step" id="btn-stage-zoom-out" title="缩小素材画面 (也可向下滚动鼠标滚轮)">➖</button>
+                <input type="range" class="stage-mag-slider" id="in-stage-zoom-slider" min="50" max="350" step="5" value="100" title="拖动滑块或在画面上滚动鼠标滚轮缩放 (50% ~ 350%)">
+                <span class="stage-mag-pct" id="txt-stage-zoom-pct" title="点击循环切换常用放大倍率 (100% / 150% / 200% / 250%)">100%</span>
+                <button type="button" class="stage-mag-btn stage-mag-step" id="btn-stage-zoom-in" title="放大素材画面 (也可向上滚动鼠标滚轮)">➕</button>
+                <span class="stage-mag-divider"></span>
+                <button type="button" class="stage-mag-btn stage-mag-pan" id="btn-stage-pan-toggle" title="按键盘 M 键或点击此按钮，拖动整个素材画面查看任意角落细节">
+                    <span id="txt-stage-pan-btn">✋ 拖动 (M)</span>
+                </button>
+                <button type="button" class="stage-mag-btn stage-mag-reset" id="btn-stage-zoom-reset" title="一键重置素材画面为 100% 原始大小并居中">
+                    <span>↺ 重置</span>
+                </button>
+                <button type="button" class="stage-mag-btn stage-mag-crop" id="btn-stage-crop-window" title="点击开启或关闭独立取景框浮窗">
+                    <span>📐 独立取景框</span>
+                </button>
+            </div>
+            <div class="stage-pan-hint-pill" id="stage-pan-hint-pill" data-html2canvas-ignore="true" style="display: none;">
+                ✋ 画面拖动模式已开启：按住鼠标左键任意拖动画面 · 滚轮放大/缩小 · 再按 <strong>M</strong> 键或点「↺ 重置」退出
+            </div>
+
+            <!-- 视频画面右侧悬浮音量条（平时不碰只是细细一条，鼠标碰上去自动放大展开并可上下拖动圆钮调音量，不进入截图和导出视频） -->
+            <div class="stage-volume-rail-wrap" id="stage-volume-rail-wrap" data-html2canvas-ignore="true" title="上下拖动圆钮或滚动滚轮调整视频音量大小">
+                <div class="stage-vol-capsule" id="stage-vol-capsule">
+                    <span class="stage-vol-pct" id="stage-vol-pct">100%</span>
+                    <div class="stage-vol-track" id="stage-vol-track">
+                        <div class="stage-vol-fill" id="stage-vol-fill" style="height: 100%;"></div>
+                        <div class="stage-vol-thumb" id="stage-vol-thumb" style="bottom: 100%;"></div>
+                    </div>
+                    <span class="stage-vol-ico" id="stage-vol-ico" aria-hidden="true">🔊</span>
+                </div>
+            </div>
+
             <!-- 播放器核心容器 -->
             <div class="player-box mode-pc skin-laya-app" id="render-target">
                 <!-- 媒体底层容器 -->
                 <div class="media-container" id="player-media-wrap">
-                    <img src="https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1200&q=95" class="player-bg-media" id="preview-img" crossorigin="anonymous">
+                    <img src="https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1200&q=95" class="player-bg-media" id="preview-img" decoding="async" crossorigin="anonymous">
                     <video id="preview-video" class="player-bg-media" loop playsinline style="display: none;"></video>
                 </div>
 
@@ -237,8 +282,8 @@
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
                             </div>
                             <div class="laya-brand-badge interactive-elem" id="wrap-laya-badge">
-                                <img src="Laya.png" class="mini-laya-logo" id="player-mini-logo" alt="Laya">
-                                <span class="laya-badge-text" id="disp-laya-label">Laya 獨家私密視頻</span>
+                                <img src="SuSu.png" class="mini-laya-logo" id="player-mini-logo" alt="SuSu">
+                                <span class="laya-badge-text" id="disp-laya-label">SuSu 獨家私密視頻</span>
                             </div>
                             <div class="free-channel-pill interactive-elem" id="wrap-free-pill">
                                 <span>🔥</span><span id="disp-free-pill-text">免費通道</span>
@@ -246,7 +291,7 @@
                             <div class="viewer-pill interactive-elem" id="wrap-viewer-pill">
                                 <span class="pulse-dot"></span><span id="disp-viewer-text">1.0 萬人正在觀看</span>
                             </div>
-                            <span class="video-title" id="disp-title">Laya暗號：1896</span>
+                            <span class="video-title" id="disp-title">SuSu暗號：1896</span>
                             <span class="vip-tag interactive-elem" id="wrap-vip-tag">VIP 原畫</span>
                         </div>
 
@@ -337,7 +382,13 @@
                 <div class="mobile-cinema-hud" id="mobile-cinema-hud">
                     <!-- 1. 顶部手机原生状态栏 -->
                     <div class="m-status-bar" id="m-status-bar">
-                        <span class="m-status-time interactive-elem" id="m-disp-status-time" title="点击可随机切换时间" style="cursor:pointer;">14:24</span>
+                        <div class="m-status-left" style="display:inline-flex; align-items:center; gap:5px;">
+                            <span class="m-status-time interactive-elem" id="m-disp-status-time" title="点击可随机切换时间" style="cursor:pointer;">14:24</span>
+                            <span class="dy-sb-laya-notif-wrap m-sb-laya-wrap interactive-elem" id="m-sb-laya-wrap" title="单击循环切换 SuSu 状态栏小图标样式">
+                                <img src="SuSu.png" class="dy-sb-laya-notif-icon" id="m-sb-laya-icon" alt="SuSu">
+                            </span>
+                            <div class="dy-sb-notifs m-sb-notifs interactive-elem" id="m-sb-notifs" title="点击随机切换状态栏软件通知图标"></div>
+                        </div>
                         <div class="m-status-icons">
                             <div class="m-signal-group" id="m-signal-group" title="蜂窝网络信号">
                                 <span class="m-sig-bar s1 active"></span>
@@ -356,13 +407,13 @@
 
                     <!-- 2. 左上角圆角方形 Logo 与 [4K徽标 + Laya-1896] 双行标题区 -->
                     <div class="m-top-header" id="m-top-header">
-                        <div class="m-logo-box interactive-elem" id="m-wrap-logo" title="点击直接上传更换此 Logo（右键切换蓝标/紫标）">
-                            <img src="Laya.png" id="m-brand-logo" alt="Logo" class="m-logo-img">
+                        <div class="m-logo-box interactive-elem" id="m-wrap-logo" title="点击直接上传更换此 Logo（右键切换自带图标）">
+                            <img src="SuSu.png" id="m-brand-logo" alt="SuSu" class="m-logo-img">
                         </div>
                         <div class="m-title-text-group">
                             <div class="m-main-title-row">
                                 <span class="m-res-badge badge-gold interactive-elem" id="m-disp-res-badge" title="点击可快速切换画质徽标">4K</span>
-                                <span class="m-main-title" id="m-disp-main-title">Laya-1896</span>
+                                <span class="m-main-title" id="m-disp-main-title">SuSu-1896</span>
                             </div>
                             <span class="m-sub-title" id="m-disp-sub-title">正在暫停 · 橫屏播放</span>
                         </div>
@@ -454,6 +505,10 @@
                             </span>
                             <span class="dy-sb-time interactive-elem" id="dy-sb-time" title="点击可随机切换时间">14:24</span>
                             <span class="dy-sb-carrier" id="dy-sb-carrier" style="display: none;">中国移动</span>
+                            <!-- 顶部通知栏 Laya 小图标（单击循环切换样式 · 按住拖动位置 · 滚轮调节大小） -->
+                            <span class="dy-sb-laya-notif-wrap interactive-elem" id="dy-sb-laya-wrap" title="单击循环切换 SuSu 图标样式 · 按住拖动位置 · 滚轮调大小">
+                                <img src="SuSu.png" class="dy-sb-laya-notif-icon" id="dy-sb-laya-icon" alt="SuSu">
+                            </span>
                             <!-- 定位小箭头 (原生右上45度路径，无需CSS旋转，杜绝截图偏移) -->
                             <svg class="dy-sb-icon" id="dy-sb-loc" viewBox="0 0 24 24" fill="currentColor" title="定位服务">
                                 <path d="M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z"/>
@@ -462,13 +517,8 @@
                             <svg class="dy-sb-icon" id="dy-sb-dnd" style="display: none;" viewBox="0 0 24 24" fill="currentColor" title="勿扰模式">
                                 <path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/>
                             </svg>
-                            <!-- 安卓/鸿蒙左侧应用通知小图标组 -->
-                            <div class="dy-sb-notifs" id="dy-sb-notifs" style="display: none;">
-                                <!-- 微信图标 -->
-                                <svg class="dy-sb-notif-svg" viewBox="0 0 24 24" fill="currentColor"><path d="M8.5 4C4.91 4 2 6.46 2 9.5c0 1.7.92 3.22 2.36 4.23L3.8 15.8l2.14-1.07c.8.22 1.66.35 2.56.35.34 0 .68-.02 1.01-.06-.2-.58-.31-1.2-.31-1.85 0-3.31 3.13-6 7-6 .35 0 .69.03 1.03.07C16.54 5.29 12.89 4 8.5 4zm-2.25 3.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm4.5 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM16.2 8.5c-3.2 0-5.8 2.15-5.8 4.8s2.6 4.8 5.8 4.8c.75 0 1.47-.12 2.13-.33l1.77.89-.46-1.72c1.2-.84 1.96-2.1 1.96-3.64 0-2.65-2.6-4.8-5.4-4.8zm-1.9 2.8a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7zm3.8 0a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7z"/></svg>
-                                <!-- 消息/社交小图标 -->
-                                <svg class="dy-sb-notif-svg" viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
-                            </div>
+                            <!-- 真实社交/系统软件通知小图标组（默认每次刷新随机，支持 X / Ins / 短信 / WhatsApp / TG 等手动开关与自定义上传） -->
+                            <div class="dy-sb-notifs interactive-elem" id="dy-sb-notifs" title="点击随机切换软件通知图标（也可在右侧自由点选或自己上传添加）"></div>
                         </div>
 
                         <!-- 居中硬件开孔区：灵动岛 / 灵动岛音乐态 / 经典刘海 / 居中单挖孔 / 华为三挖孔 -->
@@ -613,8 +663,8 @@
                     <!-- 竖屏内嵌横屏视频取景框水印与内嵌字幕覆层 (默认隐藏) -->
                     <div class="dy-land-frame-overlay" id="dy-land-frame-overlay" style="display: none;">
                         <div class="dy-lf-watermark" id="dy-lf-watermark" style="display: none;">
-                            <img src="Laya.png" class="dy-lf-wm-logo" id="dy-lf-wm-logo" alt="Logo">
-                            <span class="dy-lf-wm-text" id="dy-disp-box-wm">Laya</span>
+                            <img src="SuSu.png" class="dy-lf-wm-logo" id="dy-lf-wm-logo" alt="SuSu">
+                            <span class="dy-lf-wm-text" id="dy-disp-box-wm">SuSu</span>
                         </div>
                         <div class="dy-lf-subtitle" id="dy-disp-box-sub" style="display: none;"></div>
                     </div>
@@ -630,7 +680,7 @@
 
                     <div class="dy-right-bar" id="dy-wrap-right-bar">
                         <div class="dy-avatar-wrap interactive-elem" id="dy-avatar-click">
-                            <img src="Laya.png" class="dy-avatar-img" id="dy-avatar-img" alt="Laya Avatar">
+                            <img src="SuSu.png" class="dy-avatar-img" id="dy-avatar-img" alt="SuSu Avatar">
                             <div class="dy-follow-plus" id="dy-btn-follow">+</div>
                         </div>
 
@@ -664,7 +714,7 @@
 
                         <div class="dy-action-item interactive-elem" id="dy-vinyl-wrap">
                             <div class="dy-vinyl-record" id="dy-vinyl-record">
-                                <img src="Laya.png" class="dy-vinyl-avatar" id="dy-vinyl-img" alt="Vinyl Avatar">
+                                <img src="SuSu.png" class="dy-vinyl-avatar" id="dy-vinyl-img" alt="Vinyl Avatar">
                             </div>
                         </div>
                     </div>
@@ -677,21 +727,25 @@
                                     <path d="M8.6 1.4L10.6 3.4L4.3 9.7L1.6 10.4L2.3 7.7L8.6 1.4Z" fill="#ffffff" stroke="rgba(28,30,38,0.9)" stroke-width="0.85" stroke-linejoin="round"/>
                                 </svg>
                             </div>
-                            <div class="dy-featured-pill interactive-elem" id="dy-wrap-featured" title="點擊在右側自定義 Laya 精選內容文字">
+                            <div class="dy-featured-pill interactive-elem" id="dy-wrap-featured" title="點擊在右側自定義 SuSu 精選內容文字">
                                 <span class="dy-featured-icon-box">
-                                    <img src="Laya.png" class="dy-featured-laya-logo" id="dy-featured-logo-img" alt="Laya">
+                                    <img src="SuSu.png" class="dy-featured-laya-logo" id="dy-featured-logo-img" alt="SuSu">
                                 </span>
-                                <span class="dy-featured-text" id="dy-disp-featured-title">Laya 精選內容</span>
+                                <span class="dy-featured-text" id="dy-disp-featured-title">SuSu 精選內容</span>
                                 <span class="dy-featured-arrow">&gt;</span>
                             </div>
                         </div>
 
+                        <div class="dy-live-streaming-row" id="dy-live-streaming-row" style="display: none;">
+                            <span class="dy-live-streaming-badge" id="dy-live-streaming-badge">直播中</span>
+                        </div>
+
                         <div class="dy-author-row">
-                            <span class="dy-author-name" id="dy-disp-author">@Laya 視頻</span>
+                            <span class="dy-author-name" id="dy-disp-author">@SuSu 視頻</span>
                         </div>
 
                         <div class="dy-desc-row">
-                            <span id="dy-disp-desc">Laya 丨 1896 已解鎖完整無碼未刪減版，點擊任意處觀看</span>
+                            <span id="dy-disp-desc">SuSu 丨 1896 已解鎖完整無碼未刪減版，點擊任意處觀看</span>
                             <span class="dy-tags-inline" id="dy-disp-tags">#心動熱舞 #私密精選</span>
                         </div>
 
@@ -708,7 +762,7 @@
                                     <svg class="dy-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
                                         <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
                                     </svg>
-                                    <span class="dy-search-text" id="dy-disp-gold-title">猜你想搜 · Laya 獨家完整版合集</span>
+                                    <span class="dy-search-text" id="dy-disp-gold-title">猜你想搜 · SuSu 獨家完整版合集</span>
                                 </div>
                                 <span class="dy-search-arrow">&gt;</span>
                             </div>
@@ -842,103 +896,190 @@
                         </div>
                     </div>
 
-                    <!-- 點擊頂部「直播」標籤後的待進入提示膠囊（點擊下方視頻畫面即進入直播間，導出時自動隱藏） -->
-                    <div class="dy-live-armed-tip interactive-elem" id="dy-live-armed-tip" style="display: none;" title="點擊視頻畫面立即進入 Laya 直播間">
-                        <span class="dy-live-armed-dot"></span>
-                        <span id="dy-live-armed-txt">已選「直播」· 點擊下方視頻進入直播間</span>
+                    <!-- 狀態一（未進入直播間前）：點擊頂部「直播」標籤後顯示的「你的關注▾」與中間「動態音波 + 點擊進入直播間」膠囊 -->
+                    <div class="dy-live-follow-drop interactive-elem" id="dy-live-follow-drop" style="display: none;">
+                        <img src="Laya.png" class="dy-live-follow-mini-av" id="dy-live-follow-mini-av" alt="">
+                        <span id="dy-live-follow-drop-txt">你的關注</span>
+                        <span class="dy-live-follow-caret">▾</span>
                     </div>
 
-                    <!-- ★ 嵌入直播頁面 (嚴格按照 Laya 播放器自身上下黑底格局，保留頂部與底部導航欄，滿足：1.手機豎屏9:16 + 2.點頂部「直播」 + 3.點下方視頻區 才顯示) -->
+                    <div class="dy-live-armed-tip interactive-elem" id="dy-live-armed-tip" style="display: none;" title="點擊進入直播間">
+                        <span class="live-enter-wave" aria-hidden="true">
+                            <i></i><i></i><i></i>
+                        </span>
+                        <span id="dy-live-armed-txt">點擊進入直播間</span>
+                    </div>
+
+                    <!-- ★ 狀態二（進入直播間後）：結合抖音真實直播間元素與 Laya 原生格局 -->
                     <div class="laya-live-room-overlay" id="laya-live-room-overlay" style="display: none;">
-                        <!-- 頂部區域（位於 16:9 視頻框上方原生黑底區）：左側主播膠囊 + 右側紅色 LIVE 與在線人數 -->
+                        <!-- 頂部區域：第一行（主播頭像+昵稱+本場點讚+關注按鈕 | 3個真實觀眾頭像+在線人數+關閉✕）+ 第二行（小時榜/粉絲展館 | 直播廣場>） -->
                         <div class="live-top-section">
-                            <div class="live-host-card">
-                                <div class="live-host-avatar-wrap interactive-elem" id="live-host-avatar-wrap" title="點擊隨機切換頭像（右鍵可上傳本地圖片）">
-                                    <img src="Laya.png" class="live-host-avatar" id="live-host-avatar" alt="Host">
-                                </div>
-                                <div class="live-host-meta">
-                                    <div class="live-host-name-row">
-                                        <span class="live-host-name" id="live-disp-host-name">@Laya 主播</span>
+                            <div class="live-top-main-row">
+                                <div class="live-host-card">
+                                    <div class="live-host-avatar-wrap interactive-elem" id="live-host-avatar-wrap" title="點擊直接上傳自定義主播頭像（右鍵隨機切換頭像）">
+                                        <img src="Laya.png" class="live-host-avatar" id="live-host-avatar" alt="Host">
                                     </div>
-                                    <div class="live-host-id-row">
-                                        <span id="live-disp-id-prefix">ID:</span>
-                                        <span id="live-disp-host-id">8888</span>
+                                    <div class="live-host-meta">
+                                        <div class="live-host-name-row interactive-elem" id="live-host-name-row" title="單擊隨機切換主播名 · 雙擊直接編輯文字">
+                                            <span class="live-host-name" id="live-disp-host-name">小王小王</span>
+                                        </div>
+                                        <div class="live-host-id-row interactive-elem" id="live-host-id-row" title="單擊隨機(1000~200萬) · 雙擊直接輸入修改本場點讚">
+                                            <span id="live-disp-host-id">25.6萬</span>
+                                            <span id="live-disp-id-prefix">本場點讚</span>
+                                        </div>
+                                    </div>
+                                    <div class="live-host-right">
+                                        <button type="button" class="live-follow-btn interactive-elem" id="live-btn-follow">關注</button>
                                     </div>
                                 </div>
-                                <div class="live-host-right">
-                                    <button type="button" class="live-follow-btn interactive-elem" id="live-btn-follow">關注</button>
+
+                                <div class="live-status-row">
+                                    <div class="live-aud-avatars interactive-elem" id="live-aud-avatars" title="點擊上傳自定義觀眾頭像（右鍵隨機切換抖音觀眾頭像）">
+                                        <img src="Laya.png" class="live-aud-img" alt="">
+                                        <img src="Laya.png" class="live-aud-img" alt="">
+                                        <img src="Laya.png" class="live-aud-img" alt="">
+                                    </div>
+                                    <div class="live-viewer-pill interactive-elem" id="live-viewer-pill-top" title="單擊隨機(1000~200萬) · 雙擊直接輸入修改在線人數">
+                                        <span id="live-disp-viewers">10.2萬</span>
+                                    </div>
+                                    <button type="button" class="live-exit-mini-btn interactive-elem" id="live-btn-exit-top" title="退出直播間切回短視頻">✕</button>
                                 </div>
                             </div>
 
-                            <div class="live-status-row">
-                                <div class="live-badge-pill">
-                                    <span class="live-badge-dot"></span>
-                                    <span class="live-badge-txt">LIVE</span>
+                            <div class="live-top-sub-row">
+                                <div class="live-top-sub-left">
+                                    <span class="live-red-live-pill interactive-elem" id="live-left-live-pill" title="單擊隨機(1000~200萬) · 雙擊直接輸入修改在線人數">
+                                        <span class="live-red-word">LIVE</span>
+                                        <span class="live-red-dot" id="live-red-breath-dot"></span>
+                                        <span class="live-red-count" id="live-left-live-viewers">10.2萬人在線</span>
+                                    </span>
+                                    <span class="live-laya-brand-pill interactive-elem" id="live-laya-brand-pill" title="按住拖動可自由移位 · 單擊切換下一條 · 雙擊直接編輯文字">
+                                        <span class="live-laya-logo-box" id="live-laya-logo-box">
+                                            <img src="SuSu.png" class="live-laya-mini-logo" id="live-laya-mini-logo" alt="SuSu">
+                                        </span>
+                                        <span class="live-brand-ticker-viewport" id="live-brand-ticker-viewport">
+                                            <span class="live-brand-ticker-track anim-shimmer" id="live-laya-brand-txt" data-text="限時福利">限時福利</span>
+                                        </span>
+                                    </span>
+                                    <span class="live-secret-top-badge interactive-elem" id="live-secret-top-badge" style="display: none;" title="點擊觸發 AI 暗號主題彈幕 · 雙擊可直接修改暗號">
+                                        <span class="live-secret-key-ico">🔑</span>
+                                        <span id="live-secret-top-txt">暗號 4748</span>
+                                    </span>
                                 </div>
-                                <div class="live-viewer-pill">
-                                    <span id="live-disp-viewers">2.9萬人在線</span>
+                                <div class="live-top-sub-right">
+                                    <span class="live-sub-pill interactive-elem" id="live-sub-square-pill" title="單擊隨機切換 · 雙擊直接輸入修改右側標籤文字"><span id="live-sub-txt-square">直播廣場</span> &gt;</span>
                                 </div>
-                                <button type="button" class="live-exit-mini-btn interactive-elem" id="live-btn-exit-top" title="切回短視頻">✕</button>
+                            </div>
+                            <!-- AI 暗号开启后的直播间醒目弹幕引导条（默认关闭隐藏） -->
+                            <div class="live-secret-guide-bar interactive-elem" id="live-secret-guide-bar" style="display: none;" title="點擊立即觸發一波暗號主題彈幕 · 雙擊可直接修改暗號">
+                                <span class="live-secret-guide-tag">福利暗號</span>
+                                <span class="live-secret-guide-main" id="live-secret-guide-disp">公屏發送暗號【4748】觸發專屬互動彈幕</span>
                             </div>
                         </div>
 
-                        <!-- 中間視頻取景框橫向飄過彈幕層 -->
-                        <div class="live-floating-dm-stage" id="live-floating-dm-stage"></div>
+                        <!-- 中間視頻取景框橫向飄過彈幕層（默認隱藏不遮擋畫面） -->
+                        <div class="live-floating-dm-stage" id="live-floating-dm-stage" style="display: none;"></div>
 
                         <!-- 右側：點贊飄心動畫區 -->
                         <div class="live-floating-hearts" id="live-floating-hearts"></div>
 
-                        <!-- 下方區域（位於 16:9 視頻框下方、底部導航欄上方）：滾動聊天彈幕 + 輸入框「說點什麼...」+ 發送 + 彈幕/禮物/分享/關注四圖標 -->
-                        <div class="live-bottom-section">
-                            <div class="live-chat-scroll-box" id="live-chat-scroll-box">
-                                <div class="live-chat-list" id="live-chat-list"></div>
+                        <!-- 下方公屏區域：懸停/操作時才浮現的大小位置調節欄 + 紫色漸變禮物進場提示條 + 滾動彈幕列表 + 底部輸入欄 -->
+                        <div class="live-bottom-section" id="live-bottom-section">
+                            <!-- 僅在鼠標碰觸/操作禮物與彈幕區時浮現的大小與位置控制欄（兩塊完全分開：第1排專調評論區框體大小與挪位置，第2排專調裡面彈幕文字放大縮小，截圖與導出自動忽略） -->
+                            <div class="live-dm-edit-toolbar" id="live-dm-onstage-toolbar">
+                                <div class="live-dm-toolbar-row is-area-row">
+                                    <span class="live-dm-move-handle" id="live-dm-move-handle" title="按住左鍵上下左右自由挪動評論區與禮物區位置（不影響文字大小）">✥ 挪位置</span>
+                                    <span class="live-dm-resize-handle" id="live-dm-resize-handle" title="按住左右拖拉改評論區寬窄、上下拖拉改評論區高度/行數；在此滾動滾輪縮放框體區域（不改裡面文字字號）">⤡ 拖區域</span>
+                                    <button type="button" class="live-dm-tool-btn is-area-btn" id="btn-live-area-down" title="縮小評論區區域（不改變裡面彈幕文字大小）">框-</button>
+                                    <span class="live-dm-tool-badge is-area-badge" id="txt-live-onstage-area" title="點擊單獨重置評論區區域大小與位置（保留當前文字大小）">93%·5行</span>
+                                    <button type="button" class="live-dm-tool-btn is-area-btn" id="btn-live-area-up" title="放大評論區區域（不改變裡面彈幕文字大小）">框+</button>
+                                </div>
+                                <div class="live-dm-toolbar-row is-font-row">
+                                    <button type="button" class="live-dm-tool-btn is-font-btn" id="btn-live-font-down" title="單獨縮小裡面彈幕文字大小（不改變評論區框體與位置）">字-</button>
+                                    <span class="live-dm-tool-badge is-font-badge" id="txt-live-onstage-font" title="點擊單獨還原彈幕文字為 100% 標準字號（不改變評論區框體與位置）">字100%</span>
+                                    <button type="button" class="live-dm-tool-btn is-font-btn" id="btn-live-font-up" title="單獨放大裡面彈幕文字大小（不改變評論區框體與位置）">字+</button>
+                                    <button type="button" class="live-dm-tool-btn" id="btn-live-onstage-spd-down" title="放慢彈幕與禮物速度">➖</button>
+                                    <span class="live-dm-tool-spd" id="txt-live-onstage-spd">⚡5檔</span>
+                                    <button type="button" class="live-dm-tool-btn" id="btn-live-onstage-spd-up" title="加快彈幕與禮物速度">➕</button>
+                                    <button type="button" class="live-dm-tool-btn is-zoom-highlight" id="btn-live-canvas-zoom-edit" title="臨時放大查看細節（再點還原）">🔍</button>
+                                    <button type="button" class="live-dm-tool-btn is-reset-highlight" id="btn-live-canvas-reset-size" title="一鍵重置評論區區域、位置與彈幕文字大小">↺</button>
+                                </div>
+                            </div>
+                            <!-- 三、禮物進場提示條：左側真人圓頭像 + 用戶名 + 送禮文案 + 專屬禮物圖標 + 大號連擊數字（每次彈出不同頭像/禮物/主題） -->
+                            <div class="live-gift-combo-slot" id="live-gift-combo-slot">
+                                <div class="live-gift-combo-banner interactive-elem" id="live-gift-combo-banner" title="單擊隨機切換下一位真人送禮 · 雙擊原地編輯禮物彈窗內容">
+                                    <img src="SuSu.png" class="live-gift-sender-av" id="live-gift-sender-av" alt="送禮頭像" title="點擊更換送禮真人頭像">
+                                    <div class="live-gift-meta">
+                                        <span class="live-gift-sender" id="live-gift-sender-name">皓哥</span>
+                                        <span class="live-gift-desc" id="live-gift-desc-txt">送 嘉年華</span>
+                                    </div>
+                                    <span class="live-gift-heart-ico" id="live-gift-item-icon">🎠</span>
+                                    <span class="live-gift-combo-num" id="live-gift-combo-num">x9</span>
+                                </div>
                             </div>
 
+                            <div class="live-chat-scroll-box" id="live-chat-scroll-box">
+                                <div class="live-sys-notice interactive-elem" id="live-sys-notice" title="單擊隨機切換提示語 · 雙擊直接修改文字">
+                                    <span id="live-sys-notice-txt">歡迎來到直播間！嚴禁未成年人直播或打賞消費。理性消費，謹防網絡詐騙。</span>
+                                </div>
+                                <div class="live-room-welcome interactive-elem" id="live-room-welcome" title="單擊隨機切換歡迎語 · 雙擊直接修改「SuSu 官方精選直播間...」這段話">
+                                    <span class="live-welcome-icon" id="live-welcome-icon">🎧</span>
+                                    <span id="live-room-welcome-txt">SuSu 官方精選直播間，點關注不迷路，歡迎來到我的直播間！</span>
+                                </div>
+                                <!-- 四、滾動彈幕列表（左側：藍牌+橙牌+紅管字牌 | 中間：彩色/彩虹用戶名+冒號+白字彈幕 | 右側：紫色飄心） -->
+                                <div class="live-chat-list" id="live-chat-list"></div>
+                                <!-- 底部獨立高頻進場通道 -->
+                                <div class="live-join-ticker-row" id="live-join-ticker-row"></div>
+                            </div>
+
+                            <!-- 五、底部輸入欄：左側大圓角黑色毛玻璃「說點什麼...」 + 右側四個等距圓形按鈕（表情、粉色愛心、黃色禮物盒、分享箭頭） -->
                             <div class="live-action-row">
                                 <div class="live-input-row">
                                     <div class="live-input-pill">
                                         <input type="text" class="live-chat-input interactive-elem" id="live-chat-input" placeholder="說點什麼..." maxlength="50" autocomplete="off">
                                     </div>
-                                    <button type="button" class="live-send-btn interactive-elem" id="live-btn-send">發送</button>
+                                    <button type="button" class="live-send-btn interactive-elem" id="live-btn-send" style="display: none;">發送</button>
                                 </div>
 
                                 <div class="live-bottom-bar" id="live-bottom-bar">
-                                    <div class="live-bot-item interactive-elem active" id="live-bot-btn-dm" title="開關直播彈幕">
+                                    <!-- 1. 表情圓形按鈕 -->
+                                    <div class="live-bot-item interactive-elem active" id="live-bot-btn-dm" title="表情 / 開關彈幕">
                                         <div class="live-bot-icon">
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-3 9H7V9h10v2zm-4 3H7v-2h6v2zm4-6H7V6h10v2z"/>
+                                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                                <circle cx="12" cy="12" r="9.5"></circle>
+                                                <circle cx="9" cy="10" r="1.2" fill="#ffffff" stroke="none"></circle>
+                                                <circle cx="15" cy="10" r="1.2" fill="#ffffff" stroke="none"></circle>
+                                                <path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2"></path>
                                             </svg>
                                         </div>
-                                        <span class="live-bot-txt" id="live-bot-txt-dm">彈幕</span>
                                     </div>
-                                    <div class="live-bot-item interactive-elem" id="live-bot-btn-gift" title="發送直播禮物特效">
-                                        <div class="live-bot-icon gift-icon">
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                                <polyline points="20 12 20 22 4 22 4 12"></polyline>
-                                                <rect x="2" y="7" width="20" height="5" rx="1"></rect>
-                                                <line x1="12" y1="22" x2="12" y2="7"></line>
-                                                <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path>
-                                                <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path>
-                                            </svg>
-                                        </div>
-                                        <span class="live-bot-txt" id="live-bot-txt-gift">禮物</span>
-                                    </div>
-                                    <div class="live-bot-item interactive-elem" id="live-bot-btn-share" title="分享直播間">
-                                        <div class="live-bot-icon">
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                                <line x1="7" y1="17" x2="17" y2="7"></line>
-                                                <polyline points="7 7 17 7 17 17"></polyline>
-                                            </svg>
-                                        </div>
-                                        <span class="live-bot-txt" id="live-bot-txt-share">分享</span>
-                                    </div>
-                                    <div class="live-bot-item interactive-elem" id="live-bot-btn-like" title="點擊連發飄心點贊">
-                                        <div class="live-bot-icon heart-icon">
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                                    <!-- 2. 白色 SVG 愛心圓形按鈕（點擊變紅 #fe2c55 + 縮放回彈，無 emoji 無輝光） -->
+                                    <div class="live-bot-item interactive-elem" id="live-bot-btn-like" title="點擊點讚變紅並連發 SVG 飄心">
+                                        <div class="live-bot-icon heart-badge-icon">
+                                            <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffffff" id="live-bot-svg-like">
                                                 <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
                                             </svg>
                                         </div>
-                                        <span class="live-bot-txt" id="live-bot-txt-like">關注</span>
+                                    </div>
+                                    <!-- 3. 黃色禮物盒圓形按鈕 -->
+                                    <div class="live-bot-item interactive-elem" id="live-bot-btn-gift" title="彈出下一條禮物進場提示">
+                                        <div class="live-bot-icon gift-box-icon">
+                                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                                                <rect x="3.5" y="9.5" width="17" height="11" rx="2.2" fill="#f59e0b"/>
+                                                <rect x="2.5" y="6.5" width="19" height="4" rx="1.5" fill="#fbbf24"/>
+                                                <rect x="10.6" y="6.5" width="2.8" height="14" fill="#ef4444"/>
+                                                <path d="M12 6.5C9.5 6.5 7.5 4.8 8.2 3.4c.6-1.2 2.6-.5 3.8 3.1z" fill="#fde047"/>
+                                                <path d="M12 6.5c2.5 0 4.5-1.7 3.8-3.1-.6-1.2-2.6-.5-3.8 3.1z" fill="#fde047"/>
+                                            </svg>
+                                        </div>
+                                    </div>
+                                    <!-- 4. 分享箭頭圓形按鈕 -->
+                                    <div class="live-bot-item interactive-elem" id="live-bot-btn-share" title="分享直播間">
+                                        <div class="live-bot-icon">
+                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="#ffffff">
+                                                <path d="M13 5.5V2.8c0-.6.7-.9 1.2-.5l7.2 6.4c.4.3.4.9 0 1.2l-7.2 6.4c-.5.4-1.2.1-1.2-.5v-2.8c-5.2 0-8.6 1.7-10.8 5.2.8-5.3 3.9-10.3 10.8-12.7z"/>
+                                            </svg>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -985,7 +1126,7 @@
                         </div>
                     </div>
 
-                    <!-- 评论数与 AI 解析标签栏 -->
+                    <!-- 评论数与 AI 解析标签栏（右侧附带仅编辑时显示的评论文字独立缩放条，截图/导出视频自动隐藏） -->
                     <div class="dy-cmt-tabs-bar">
                         <div class="dy-cmt-tab-item active">
                             <span id="dy-cmt-tab-label" contenteditable="true" spellcheck="false">評論</span>
@@ -993,6 +1134,11 @@
                         </div>
                         <div class="dy-cmt-tab-item">
                             <span id="dy-cmt-tab-ai" contenteditable="true" spellcheck="false" title="点击直接修改副标签文字">AI 解析</span>
+                        </div>
+                        <div class="dy-cmt-font-quick-bar" id="dy-cmt-font-quick-bar" title="单独放大/缩小评论区里面的文字大小（不改变评论区抽屉区域高度，导出自动隐藏）">
+                            <button type="button" class="dy-cmt-font-qbtn interactive-elem" id="btn-dy-cmt-stage-font-down" title="缩小评论文字">字-</button>
+                            <span class="dy-cmt-font-qval interactive-elem" id="txt-dy-cmt-stage-font" title="点击还原 1.0x 标准评论字号">1.0x</span>
+                            <button type="button" class="dy-cmt-font-qbtn interactive-elem" id="btn-dy-cmt-stage-font-up" title="放大评论文字">字+</button>
                         </div>
                     </div>
 
@@ -1084,10 +1230,14 @@
                 <div class="dy-land-hud" id="dy-land-hud">
                     <!-- 顶部状态栏 (无黑框背景，时间居中、左侧Wi-Fi、右侧电量) -->
                     <div class="dyl-status-bar" id="dyl-wrap-status">
-                        <div class="dyl-sb-left">
+                        <div class="dyl-sb-left" style="display:inline-flex; align-items:center; gap:6px;">
                             <svg width="15" height="11" viewBox="0 0 16 12" fill="#fff">
                                 <path d="M8 9.6a1.4 1.4 0 100 2.8 1.4 1.4 0 000-2.8zm-3.6-1.9a5.2 5.2 0 017.2 0l1.2-1.3a7 7 0 00-9.6 0l1.2 1.3zm-2.7-2.7a9 9 0 0112.6 0l1.3-1.3a10.8 10.8 0 00-15.2 0l1.3 1.3z"/>
                             </svg>
+                            <span class="dy-sb-laya-notif-wrap dyl-sb-laya-wrap interactive-elem" id="dyl-sb-laya-wrap" title="单击循环切换 SuSu 状态栏小图标样式">
+                                <img src="SuSu.png" class="dy-sb-laya-notif-icon" id="dyl-sb-laya-icon" alt="SuSu">
+                            </span>
+                            <div class="dy-sb-notifs dyl-sb-notifs interactive-elem" id="dyl-sb-notifs" title="点击随机切换状态栏软件通知图标"></div>
                         </div>
                         <div class="dyl-sb-center interactive-elem" id="dyl-disp-clock" title="点击可随机切换时间" style="cursor:pointer;">04:23</div>
                         <div class="dyl-sb-right">
@@ -1106,7 +1256,7 @@
                                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
                             </button>
                             <div class="dyl-title-scroll">
-                                <span class="dyl-title-text" id="dyl-disp-title">Laya</span>
+                                <span class="dyl-title-text" id="dyl-disp-title">SuSu</span>
                                 <span class="dyl-title-expand interactive-elem" id="dyl-btn-expand">展开</span>
                             </div>
                             <div class="dyl-top-actions" id="dyl-wrap-top-actions">
@@ -1121,8 +1271,8 @@
 
                         <!-- 左上角作者信息条 -->
                         <div class="dyl-author-pill" id="dyl-wrap-author">
-                            <img src="Laya.png" class="dyl-author-avatar" id="dyl-disp-avatar" alt="Avatar">
-                            <span class="dyl-author-name" id="dyl-disp-author">Laya</span>
+                            <img src="SuSu.png" class="dyl-author-avatar" id="dyl-disp-avatar" alt="Avatar">
+                            <span class="dyl-author-name" id="dyl-disp-author">SuSu</span>
                             <button class="dyl-follow-btn interactive-elem" id="dyl-btn-follow">＋</button>
                         </div>
                     </div>
@@ -1236,6 +1386,7 @@
                     <button class="jy-mini-btn" id="jy-btn-set-in" title="将当前播放位置设为起点">[ 设为起点</button>
                     <button class="jy-mini-btn" id="jy-btn-set-out" title="将当前播放位置设为终点">设为终点 ]</button>
                     <button class="jy-mini-btn" id="jy-btn-reset" title="重置为完整视频时长">完整区间</button>
+                    <button type="button" class="jy-mini-btn jy-toolbar-mute-btn" id="jy-btn-mute-toolbar" title="点击切换静音 / 恢复视频原声">🔊 静音开关</button>
                 </div>
             </div>
 
@@ -1281,6 +1432,11 @@
                             <div class="jy-playhead-head"></div>
                             <div class="jy-playhead-line"></div>
                         </div>
+                    </div>
+
+                    <!-- 右侧轨道静音按键（点击才静音，否则一直保持有声音） -->
+                    <div class="jy-track-side jy-track-side-right">
+                        <button type="button" class="jy-mute-btn" id="jy-btn-mute-right" title="点击静音 / 开启视频声音">🔊</button>
                     </div>
                 </div>
             </div>
@@ -1364,6 +1520,11 @@
             </button>
 
             <!-- 📲 手机竖屏社区 专属快捷项 -->
+            <button type="button" class="qa-item" data-target-card="card-dy-live-settings" data-tab="dy">
+                <span class="qa-item-icon">🔴</span>
+                <span class="qa-item-text">直播间设置</span>
+                <span class="qa-item-dot"></span>
+            </button>
             <button type="button" class="qa-item" data-target-card="card-dy-skin" data-tab="dy">
                 <span class="qa-item-icon">🎨</span>
                 <span class="qa-item-text">竖屏皮肤</span>
@@ -1477,30 +1638,37 @@
             <button class="c-tab-btn" id="tab-btn-dy">📲 竖屏社区</button>
             <button class="c-tab-btn" id="tab-btn-dm">💬 弹幕</button>
         </div>
+        <div class="sidebar-clean-toolbar" id="sidebar-clean-toolbar">
+            <span class="sidebar-clean-hint">💡 点击左侧画面自动定位 · 点击卡片标题可折叠</span>
+            <div class="sidebar-clean-btns">
+                <button type="button" class="sidebar-clean-act" id="btn-sidebar-focus-view" title="仅展开核心常用卡片，收起进阶卡片，清爽易读">精简视图</button>
+                <button type="button" class="sidebar-clean-act" id="btn-sidebar-expand-all" title="展开当前板块全部设置卡片">展开全部</button>
+            </div>
+        </div>
 
         <!-- 全局通用卡片：官方双 Logo (蓝/紫) 自带默认 + 可选自定义上传 -->
-        <div class="panel-card">
+        <div class="panel-card" id="card-logo-switch">
             <div class="card-header">
-                <span>🎨 官方 Logo 切换 (默认自带蓝/紫图标)</span>
+                <span>🎨 官方 Logo 切换</span>
                 <span class="badge-tip">免上传直出</span>
             </div>
             <div class="form-row">
                 <label>快速切换当前使用的自带 Logo 图标：</label>
-                <select id="sel-logo-version" style="background:#151821; font-weight:700; color:#5dade2;">
-                    <option value="Laya.png">🔵 自带蓝色图标 (Laya.png)</option>
-                    <option value="Laya2.png">🟣 自带紫色图标 (Laya2.png)</option>
+                <select id="sel-logo-version" style="background:#151821; font-weight:700; color:#38bdf8;">
+                    <option value="Laya2.png" selected>🔵 自带 SuSu 官方图标 (默认)</option>
+                    <option value="Laya.png">💠 自带 SuSu 备用图标</option>
                 </select>
             </div>
             <div class="form-row">
                 <label style="color:#8b9bb4;">可选：如需替换成其他图标可自由上传 (不上传则默认用自带图标)：</label>
                 <div style="display: flex; gap: 6px; margin-top: 2px;">
                     <input type="file" id="up-logo-1" accept="image/*" style="display: none;">
-                    <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="document.getElementById('up-logo-1').click()">🔵 自定义蓝标</button>
+                    <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="document.getElementById('up-logo-1').click()">🔵 自定义图标1</button>
                     
                     <input type="file" id="up-logo-2" accept="image/*" style="display: none;">
-                    <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="document.getElementById('up-logo-2').click()">🟣 自定义紫标</button>
+                    <button class="btn btn-secondary btn-sm" style="flex: 1;" onclick="document.getElementById('up-logo-2').click()">💠 自定义图标2</button>
 
-                    <button class="btn btn-secondary btn-sm" id="btn-reset-builtin-logo" title="恢复系统自带的 Laya.png / Laya2.png">恢复自带</button>
+                    <button class="btn btn-secondary btn-sm" id="btn-reset-builtin-logo" title="恢复系统自带的 SuSu 官方图标">恢复自带</button>
                 </div>
             </div>
             <div class="form-row" style="margin-top: 4px;">
@@ -1521,7 +1689,7 @@
 
         <!-- ================= 选项卡 1: 电脑 Web 版配置 ================= -->
         <div id="panel-web-settings" class="tab-panel active">
-            <div class="panel-card">
+            <div class="panel-card" id="card-web-time">
                 <div class="card-header">
                     <span>⏱️ 起始时间与进度条控制</span>
                     <button type="button" class="btn btn-secondary btn-sm" id="btn-web-random-time-all" title="点击同时随机更换起始时间与结尾总时长">🎲 随机时间</button>
@@ -1551,10 +1719,13 @@
                 </div>
                 <div class="form-row">
                     <div class="range-box">
-                        <label>当前播放进度占比</label>
+                        <label>当前播放进度占比 (拖动定位起始时间)</label>
                         <span class="range-value" id="txt-progress">5%</span>
                     </div>
-                    <input type="range" id="in-progress" min="0" max="100" value="5">
+                    <input type="range" id="in-progress" min="0" max="100" step="0.1" value="5">
+                </div>
+                <div class="form-row" style="margin-top:2px; padding:6px 8px; border-radius:6px; background:rgba(14,165,233,0.10); border:1px solid rgba(56,189,248,0.28); font-size:11.5px; color:#bae6fd; line-height:1.45;">
+                    🎯 <span id="txt-virtual-range-web">虚拟播放范围：00:04:07 ～ 00:04:27 / 总长 02:06:21（走完即停）</span>
                 </div>
                 <div class="form-row">
                     <div class="range-box">
@@ -1565,10 +1736,10 @@
                 </div>
             </div>
 
-            <div class="panel-card">
+            <div class="panel-card" id="card-web-switches">
                 <div class="card-header">
-                    <span>🎛️ 电脑网页端小配件显隐矩阵 (12项全齐)</span>
-                    <span class="badge-tip">即开即显</span>
+                    <span>🎛️ 网页端组件显隐开关</span>
+                    <span class="badge-tip">12项</span>
                 </div>
                 <div class="switch-grid">
                     <div class="switch-tile">
@@ -1621,7 +1792,7 @@
                         </label>
                     </div>
                     <div class="switch-tile">
-                        <span>Laya 品牌徽章</span>
+                        <span>SuSu 品牌徽章</span>
                         <label class="ios-toggle">
                             <input type="checkbox" id="sw-laya-badge" checked>
                             <span class="slider-round"></span>
@@ -1658,7 +1829,7 @@
                 </div>
             </div>
 
-            <div class="panel-card">
+            <div class="panel-card" id="card-web-wave">
                 <div class="card-header">
                     <span>🌊 高能热度波浪曲线</span>
                     <label class="ios-toggle">
@@ -1688,7 +1859,7 @@
                 </div>
             </div>
 
-            <div class="panel-card">
+            <div class="panel-card" id="card-web-text">
                 <div class="card-header">
                     <span>📝 电脑端文案与预设自定义</span>
                     <span class="badge-tip">实时联动</span>
@@ -1696,7 +1867,7 @@
                 <div class="form-grid-2">
                     <div class="form-row">
                         <label>主标题文案</label>
-                        <input type="text" id="in-title" value="Laya暗號：1896">
+                        <input type="text" id="in-title" value="SuSu暗號：1896">
                     </div>
                     <div class="form-row">
                         <label>在看人数文案</label>
@@ -1706,7 +1877,7 @@
                 <div class="form-grid-2">
                     <div class="form-row">
                         <label>品牌徽章文字</label>
-                        <input type="text" id="in-laya-label" value="Laya 獨家私密視頻">
+                        <input type="text" id="in-laya-label" value="SuSu 獨家私密視頻">
                     </div>
                     <div class="form-row">
                         <label>免费通道文字</label>
@@ -1718,7 +1889,10 @@
                     <input type="text" id="in-banner-body" value="已解鎖完整無碼未刪減版，點擊任意處播放">
                 </div>
                 <div class="form-row">
-                    <label>底部输入框骚话预设</label>
+                    <label style="display:flex; justify-content:space-between; align-items:center;">
+                        <span>底部输入框骚话预设</span>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-web-ai-dm" style="padding:1px 7px; font-size:10px; background:linear-gradient(135deg,#059669,#10b981); color:#fff; border:none;" title="使用 AI 识别当前上传的视频或图片画面，自动生成匹配的弹幕话术（每次间隔不少于30秒）">🤖 AI 识别视频/图片配弹幕</button>
+                    </label>
                     <select id="sel-dm-preset">
                         <option value="這身材太頂了吧...">這身材太頂了吧...</option>
                         <option value="已備好衛生紙，感謝樓主！">已備好衛生紙，感謝樓主！</option>
@@ -1735,7 +1909,7 @@
         <!-- ================= 选项卡 2: 手机横屏影音专属配置 (4张独立卡片垂直上下排列) ================= -->
         <div id="panel-m-cinema-settings" class="tab-panel">
             <!-- 卡片 1：起始时间与进度条控制 -->
-            <div class="panel-card">
+            <div class="panel-card" id="card-mc-time">
                 <div class="card-header">
                     <span>⏱️ 起始时间与进度条控制</span>
                     <button type="button" class="btn btn-secondary btn-sm" id="btn-random-time" title="点击同时随机更换起始时间与结尾总时长">🎲 随机时间</button>
@@ -1765,10 +1939,13 @@
                 </div>
                 <div class="form-row">
                     <div class="range-box">
-                        <label>当前播放进度占比</label>
+                        <label>当前播放进度占比 (拖动定位起始时间)</label>
                         <span class="range-value" id="txt-m-progress">5%</span>
                     </div>
-                    <input type="range" id="in-m-progress" min="0" max="100" value="5">
+                    <input type="range" id="in-m-progress" min="0" max="100" step="0.1" value="5">
+                </div>
+                <div class="form-row" style="margin-top:2px; padding:6px 8px; border-radius:6px; background:rgba(14,165,233,0.10); border:1px solid rgba(56,189,248,0.28); font-size:11.5px; color:#bae6fd; line-height:1.45;">
+                    🎯 <span id="txt-virtual-range-m">虚拟播放范围：00:04:07 ～ 00:04:27 / 总长 02:06:21（走完即停）</span>
                 </div>
                 <div class="form-row">
                     <div class="range-box">
@@ -1780,7 +1957,7 @@
             </div>
 
             <!-- 卡片 2：手机顶部状态栏仿真配置 -->
-            <div class="panel-card">
+            <div class="panel-card" id="card-mc-statusbar">
                 <div class="card-header">
                     <span>🔋 手机顶部状态栏仿真配置</span>
                     <span class="badge-tip">1:1 复刻</span>
@@ -1813,7 +1990,7 @@
             </div>
 
             <!-- 卡片 3：左上角画质徽标与标题配置 -->
-            <div class="panel-card">
+            <div class="panel-card" id="card-mc-badge">
                 <div class="card-header">
                     <span>🎬 左上角 Logo、画质徽标与标题配置</span>
                     <span class="badge-tip">点击画面可换</span>
@@ -1859,8 +2036,8 @@
                     </select>
                 </div>
                 <div class="form-row">
-                    <label>主标题文字 (默认 Laya-1896)</label>
-                    <input type="text" id="in-m-main-title" value="Laya-1896">
+                    <label>主标题文字 (默认 SuSu-1896)</label>
+                    <input type="text" id="in-m-main-title" value="SuSu-1896">
                 </div>
                 <div class="form-row">
                     <label>副标题状态文字</label>
@@ -1876,7 +2053,7 @@
             </div>
 
             <!-- 卡片 4：手机横屏组件显隐开关 -->
-            <div class="panel-card">
+            <div class="panel-card" id="card-mc-switches">
                 <div class="card-header">
                     <span>🎛️ 手机横屏组件显隐开关</span>
                 </div>
@@ -1922,7 +2099,7 @@
 
         <!-- ================= 选项卡 3: 手机竖屏双风格配置 ================= -->
         <div id="panel-dy-settings" class="tab-panel">
-            <div class="panel-card">
+            <div class="panel-card" id="card-dy-skin">
                 <div class="card-header">
                     <span>🎨 手机竖屏皮肤模式切换</span>
                 </div>
@@ -1930,14 +2107,14 @@
                     <label>选择当前呈现风格：</label>
                     <select id="sel-mobile-skin" style="background:#151821; font-weight:700; color:#5dade2;">
                         <option value="douyin">📱 抖音原生短视频风格</option>
-                        <option value="laya">💎 Laya 官方原生交友社区风格</option>
-                        <option value="laya-app" selected>🌸 Laya app 端风格</option>
+                        <option value="laya">💎 SuSu 官方原生交友社区风格</option>
+                        <option value="laya-app" selected>🌸 SuSu app 端风格</option>
                     </select>
                 </div>
             </div>
 
             <!-- 新增：竖屏顶部多机型状态栏与全套状态图标工作台 -->
-            <div class="panel-card">
+            <div class="panel-card" id="card-dy-statusbar">
                 <div class="card-header">
                     <span>📱 顶部手机状态栏与机型仿真</span>
                     <span class="badge-tip">多机型/全图标</span>
@@ -1948,6 +2125,14 @@
                     <label class="ios-toggle">
                         <input type="checkbox" id="sw-dy-status-bar" checked>
                         <span class="slider-round"></span>
+                    </label>
+                </div>
+
+                <div class="sb-fresh-quick-bar">
+                    <button type="button" class="sub-mini-act sb-rand-all-btn" id="btn-dy-sb-rand-all" title="一键随机切换时间、电量、信号、网络、系统图标与软件通知图标">🎲 随机换整栏内容与图标</button>
+                    <label class="sb-lock-mini-wrap" title="默认每次打开/刷新网页自动生成全新的状态栏内容与图标；勾选后才固定当前状态栏不随刷新变化">
+                        <input type="checkbox" id="sw-dy-sb-lock-refresh">
+                        <span>📌 固定不随刷新变</span>
                     </label>
                 </div>
 
@@ -2034,6 +2219,12 @@
                             <option value="遠傳電信">遠傳電信</option>
                             <option value="台灣大哥大">台灣大哥大</option>
                             <option value="CMHK">CMHK</option>
+                            <option value="CSL">CSL</option>
+                            <option value="Singtel">Singtel</option>
+                            <option value="Maxis">Maxis</option>
+                            <option value="T-Mobile">T-Mobile</option>
+                            <option value="Rogers">Rogers</option>
+                            <option value="Optus">Optus</option>
                         </select>
                     </div>
                     <div class="form-row">
@@ -2138,9 +2329,9 @@
                             </label>
                         </div>
                         <div class="switch-tile">
-                            <span>💬 微信/通知标</span>
+                            <span>💬 软件通知图标</span>
                             <label class="ios-toggle">
-                                <input type="checkbox" id="sw-dy-sb-notifs">
+                                <input type="checkbox" id="sw-dy-sb-notifs" checked>
                                 <span class="slider-round"></span>
                             </label>
                         </div>
@@ -2153,13 +2344,95 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- ★ 状态栏各类软件通知图标（默认每次打开/刷新自动随机不同组合；支持手动点选 X / Ins / 短信 等、自己上传添加图标或一键随机） -->
+                <div class="form-row sb-laya-cfg-card" id="box-dy-sb-app-notifs" style="border-color:rgba(56,189,248,0.35);">
+                    <div class="sb-laya-cfg-head">
+                        <span class="sb-laya-cfg-title" style="color:#7dd3fc;">📲 状态栏软件通知图标 <small>(默认随机 · 可手动点选或自己加)</small></span>
+                        <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                            <button type="button" class="sub-mini-act" id="btn-sb-app-random" style="padding:2px 8px; background:rgba(14,165,233,0.25); color:#bae6fd; border-color:rgba(56,189,248,0.5);" title="让系统随机换一批真实的软件通知图标">🎲 随机图标</button>
+                            <input type="file" id="up-sb-app-custom" accept="image/*" style="display:none;">
+                            <button type="button" class="sub-mini-act" id="btn-sb-app-upload" style="padding:2px 8px; background:rgba(16,185,129,0.22); color:#a7f3d0; border-color:rgba(52,211,153,0.45);" title="上传并添加你自己的软件小图标到状态栏">＋ 自己加图标</button>
+                            <button type="button" class="sub-mini-act" id="btn-sb-app-clear" style="padding:2px 7px;" title="清空所有软件通知小图标">🧹 清空</button>
+                        </div>
+                    </div>
+                    <div class="sb-app-icons-picker" id="sb-app-icons-picker" aria-label="点击开关状态栏软件通知图标"></div>
+                </div>
+
+                <!-- ★ 需求三：最上面通知栏（状态栏）Laya 小图标独立定制面板（支持单击图标循环切换、可视化点选与自定义上传） -->
+                <div class="form-row sb-laya-cfg-card" id="box-dy-sb-laya-cfg">
+                    <div class="sb-laya-cfg-head">
+                        <span class="sb-laya-cfg-title">🔵 状态栏 SuSu 小图标 <small>(单击画面图标即可换样式)</small></span>
+                        <div style="display:inline-flex; align-items:center; gap:6px;">
+                            <button type="button" class="sub-mini-act" id="btn-dy-sb-laya-cycle" style="padding:2px 8px;" title="点击切换到下一个 SuSu 状态栏小图标样式">🔄 换样式</button>
+                            <input type="file" id="up-dy-sb-laya-custom" accept="image/*" style="display:none;">
+                            <button type="button" class="sub-mini-act" id="btn-dy-sb-laya-upload" style="padding:2px 8px;" title="上传自定义状态栏小图标">📁 上传</button>
+                            <button type="button" class="sub-mini-act" id="btn-dy-sb-laya-reset" style="padding:2px 7px;" title="重置通知栏 SuSu 小图标的大小与位置">↺ 重置</button>
+                            <label class="ios-toggle" title="显示或隐藏顶部通知栏 SuSu 小图标">
+                                <input type="checkbox" id="sw-dy-sb-laya-icon" checked>
+                                <span class="slider-round"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="sb-laya-preset-bar" id="sb-laya-preset-bar" aria-label="快速切换状态栏小图标"></div>
+                    <div class="form-grid-2" style="gap:8px; margin-bottom:6px;">
+                        <div class="form-row" style="margin:0;">
+                            <label style="font-size:11px;">图标样式选择</label>
+                            <select id="sel-dy-sb-laya-logo">
+                                <option value="Laya2.png" selected>🔵 SuSu 官方图标 (默认)</option>
+                                <option value="Laya.png">💠 SuSu 备用图标</option>
+                                <option value="laya-mono-white">🤍 SuSu 极简纯白通知标</option>
+                                <option value="laya-blue">💠 SuSu 霓虹电光蓝标</option>
+                                <option value="laya-gold">🟡 SuSu 尊享黑金标</option>
+                                <option value="laya-pink">💗 SuSu 绯红直播标</option>
+                                <option value="laya-bell">🔔 SuSu 消息铃铛角标</option>
+                                <option value="custom">📁 自定义上传图标</option>
+                            </select>
+                        </div>
+                        <div class="form-row" style="margin:0;">
+                            <label style="font-size:11px;">摆放位置 (自动避让文字)</label>
+                            <select id="sel-dy-sb-laya-slot">
+                                <option value="after-time" selected>时间/运营商右侧 (推荐)</option>
+                                <option value="after-notifs">左侧通知图标末尾</option>
+                                <option value="before-time">时间文字最左侧</option>
+                                <option value="before-right">右侧信号图标前</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-row" style="margin:0;">
+                        <div class="range-box">
+                            <label style="font-size:11px;">图标大小 (画面滚轮也可调)</label>
+                            <span class="range-value" id="txt-dy-sb-laya-size">12.5px</span>
+                        </div>
+                        <input type="range" id="in-dy-sb-laya-size" min="9" max="19" step="0.5" value="12.5">
+                    </div>
+                    <details class="clean-adv-drawer">
+                        <summary>⚙️ 展开水平/垂直像素级微调 (也可直接在画面按住图标拖动)</summary>
+                        <div class="form-grid-2" style="gap:8px; margin-top:6px;">
+                            <div class="form-row" style="margin:0;">
+                                <div class="range-box">
+                                    <label style="font-size:11px;">水平间距 X</label>
+                                    <span class="range-value" id="txt-dy-sb-laya-x">2px</span>
+                                </div>
+                                <input type="range" id="in-dy-sb-laya-x" min="0" max="85" step="1" value="2">
+                            </div>
+                            <div class="form-row" style="margin:0;">
+                                <div class="range-box">
+                                    <label style="font-size:11px;">垂直对齐 Y</label>
+                                    <span class="range-value" id="txt-dy-sb-laya-y">0px</span>
+                                </div>
+                                <input type="range" id="in-dy-sb-laya-y" min="-5" max="5" step="0.5" value="0">
+                            </div>
+                        </div>
+                    </details>
+                </div>
             </div>
 
             <!-- 竖屏内横屏取景与全屏观看设置 -->
-            <div class="panel-card" style="border: 1px solid rgba(56, 189, 248, 0.35);">
+            <div class="panel-card" id="card-dy-fullscreen" style="border: 1px solid rgba(56, 189, 248, 0.35);">
                 <div class="card-header">
                     <span>📺 全屏观看与横竖取景设置</span>
-                    <span class="badge-tip">默认 Laya</span>
+                    <span class="badge-tip">默认 SuSu</span>
                 </div>
                 <div style="display:flex; gap:8px; margin-bottom:4px;">
                     <button class="btn btn-primary btn-sm" id="btn-enter-dy-fullscreen" style="flex:1;">🔄 进入全屏观看模式</button>
@@ -2167,13 +2440,13 @@
                 </div>
                 <div class="form-row">
                     <label style="color:#38bdf8; font-weight:700;">✏️ 全屏观看 · 左上角剧集/片名标题 (直接在此输入)</label>
-                    <input type="text" id="inp-dy-lf-title" class="text-input" value="Laya" placeholder="输入左上角剧集/片名，默认 Laya">
+                    <input type="text" id="inp-dy-lf-title" class="text-input" value="SuSu" placeholder="输入左上角剧集/片名，默认 SuSu">
                 </div>
                 <div class="form-grid-2">
                     <div class="form-row">
                         <label>左上角作者昵称 <a href="javascript:void(0)" id="btn-random-lf-brand-link" style="color:#5dade2; text-decoration:none; margin-left:2px;">🎲随机</a></label>
                         <div class="input-with-dice">
-                            <input type="text" id="inp-dy-lf-brand" class="text-input" value="Laya" placeholder="默认 Laya">
+                            <input type="text" id="inp-dy-lf-brand" class="text-input" value="SuSu" placeholder="默认 SuSu">
                             <button type="button" class="btn-inline-dice" id="btn-random-lf-brand" title="点击随机切换英文或繁体中文昵称">🎲</button>
                         </div>
                     </div>
@@ -2196,7 +2469,7 @@
             </div>
 
             <!-- 🎬 智能画面字幕识别与多条编辑工作台 (默认关闭，开启后可自动识别/简繁切换/逐条编辑) -->
-            <div class="panel-card sub-studio-card" style="border: 1px solid rgba(0, 230, 118, 0.4);">
+            <div class="panel-card sub-studio-card" id="card-dy-subtitle" style="border: 1px solid rgba(0, 230, 118, 0.4);">
                 <div class="card-header">
                     <span>🎬 智能画面字幕识别与多条编辑</span>
                     <span class="badge-tip" style="background:rgba(16,185,129,0.2); color:#34d399;">AI 字幕台</span>
@@ -2269,7 +2542,7 @@
             </div>
 
             <!-- 全屏观看横屏模式专属控件开关 -->
-            <div class="panel-card" style="border: 1px solid rgba(56, 189, 248, 0.35);">
+            <div class="panel-card" id="card-dyl-switches" style="border: 1px solid rgba(56, 189, 248, 0.35);">
                 <div class="card-header">
                     <span>🔄 全屏观看(横屏) 控件显隐与交互</span>
                 </div>
@@ -2280,7 +2553,31 @@
                         <button type="button" class="btn-inline-dice" id="btn-dyl-random-time-btn" title="点击随机切换全屏顶部状态栏时间">🎲</button>
                     </div>
                 </div>
-                <div style="display:none;">
+                <div class="form-grid-2" style="margin-bottom: 6px;">
+                    <div class="form-row">
+                        <label>当前起始时间 <a href="javascript:void(0)" id="btn-random-dyl-start-time-link" style="color:#5dade2; text-decoration:none; margin-left:2px;">🎲随机</a></label>
+                        <div class="input-with-dice">
+                            <input type="text" id="in-dyl-start-time" value="00:04:07">
+                            <button type="button" class="btn-inline-dice" id="btn-random-dyl-start-time" title="点击随机切换当前起始播放时间">🎲</button>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <label>结尾总时长 <a href="javascript:void(0)" id="btn-random-dyl-total-time-link" style="color:#5dade2; text-decoration:none; margin-left:2px;">🎲随机</a></label>
+                        <div class="input-with-dice">
+                            <input type="text" id="in-dyl-total-time" value="02:06:21">
+                            <button type="button" class="btn-inline-dice" id="btn-random-dyl-total-time" title="点击随机切换结尾总时长 (1:20:00~2:30:00)">🎲</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-row" style="margin-bottom: 4px;">
+                    <div class="range-box">
+                        <label>当前播放进度占比 (拖动定位起始时间)</label>
+                        <span class="range-value" id="txt-dyl-progress">5%</span>
+                    </div>
+                    <input type="range" id="in-dyl-progress" min="0" max="100" step="0.1" value="5">
+                </div>
+                <div class="form-row" style="margin-bottom: 8px; padding:6px 8px; border-radius:6px; background:rgba(14,165,233,0.10); border:1px solid rgba(56,189,248,0.28); font-size:11.5px; color:#bae6fd; line-height:1.45;">
+                    🎯 <span id="txt-virtual-range-dyl">虚拟播放范围：00:04:07 ～ 00:04:27 / 总长 02:06:21（走完即停）</span>
                 </div>
                 <div class="switch-grid">
                     <div class="switch-tile">
@@ -2364,52 +2661,594 @@
             </div>
 
             <!-- ★ 新增：竖屏嵌入直播间专属设置 (Laya 深色紫色品牌风格) -->
-            <div class="panel-card" id="card-dy-live-settings" style="border: 1px solid rgba(236, 72, 153, 0.45); background: linear-gradient(180deg, rgba(88, 28, 135, 0.14) 0%, rgba(21, 24, 33, 0.95) 100%);">
+            <div class="panel-card" id="card-dy-live-settings" style="border: 1px solid rgba(168, 85, 247, 0.55); background: linear-gradient(180deg, rgba(88, 28, 135, 0.18) 0%, rgba(21, 24, 33, 0.96) 100%);">
                 <div class="card-header">
-                    <span>🔴 直播间专属设置 (点「直播」+点视频进入)</span>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-live-back-to-video" style="background: rgba(168, 85, 247, 0.22); border-color: rgba(168, 85, 247, 0.55); color: #e9d5ff; font-weight: 700;" title="立即退出直播页面，切回默认短视频（推薦）界面">🎬 切回短視頻</button>
+                    <span>🔴 直播间专属设置</span>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-live-back-to-video" style="background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.42); color: #e9d5ff; font-weight: 600;" title="立即退出直播页面，切回默认短视频（推薦）界面">🎬 切回短視頻</button>
+                </div>
+
+                <!-- 直播间分块阅读导航条（告别超长滚屏杂乱感，点击左侧画面元素时自动切到对应分组） -->
+                <div class="live-subtab-bar" id="live-subtab-bar">
+                    <button type="button" class="live-subtab-btn active" data-live-group="all">📋 全部</button>
+                    <button type="button" class="live-subtab-btn" data-live-group="host">👤 主播标签</button>
+                    <button type="button" class="live-subtab-btn" data-live-group="gift">🎁 礼物连击</button>
+                    <button type="button" class="live-subtab-btn" data-live-group="chat">💬 弹幕飘屏</button>
+                    <button type="button" class="live-subtab-btn" data-live-group="vis">👁️ 显隐公告</button>
+                </div>
+
+                <!-- 顶部快捷精修栏（清爽深灰蓝玻璃质感） -->
+                <div id="live-dm-edit-toolbar" class="live-clean-quickbar">
+                    <span class="live-clean-quickbar-label">快捷精修</span>
+                    <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                        <button type="button" class="sub-mini-act" id="btn-live-header-zoom-edit" style="background: rgba(56, 189, 248, 0.18); color: #bae6fd; border-color: rgba(56, 189, 248, 0.45); font-weight: 700;" title="点击将左侧手机直播间的礼物与评论区整体放大，方便看清并双击修改细节（导出时自动还原）">🔍 放大调细节</button>
+                        <button type="button" class="sub-mini-act" id="btn-live-header-reset-size" title="一键收起放大状态并还原默认标准大小">↺ 还原</button>
+                        <button type="button" class="sub-mini-act" id="btn-live-canvas-spd-down" title="放慢弹幕与礼物速度">➖慢</button>
+                        <span class="sub-mini-act" id="txt-live-canvas-spd" style="background:rgba(15,23,42,0.75); color:#7dd3fc; font-weight:700; cursor:default;">⚡5檔</span>
+                        <button type="button" class="sub-mini-act" id="btn-live-canvas-spd-up" title="加快弹幕与礼物速度">➕快</button>
+                        <button type="button" class="sub-mini-act" id="btn-live-canvas-ai-dm" style="background:rgba(139, 92, 246, 0.25); color:#e9d5ff; border-color:rgba(167, 139, 250, 0.45); font-weight:700;" title="使用 AI 识别当前上传的视频或图片画面生成弹幕（每次间隔不少于30秒）">🤖 AI 配词</button>
+                    </div>
+                </div>
+
+                <!-- ★ 新增：直播间全元素显隐总控面板（支持一键全开/全关 + 全部组件开关，且下方每项设置旁均配有同步独立开关） -->
+                <div id="live-cfg-box-visibility" style="margin: 0 0 8px 0; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(168, 85, 247, 0.42);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                        <span style="font-size:12px; font-weight:800; color:#e9d5ff;">👁️ 直播间全元素显示/关闭开关 (支持总控与下方单项独立控制)</span>
+                        <div style="display:flex; gap:5px;">
+                            <button type="button" class="sub-mini-act" id="btn-live-vis-all-on" style="background:rgba(16,185,129,0.28); color:#a7f3d0; border-color:rgba(52,211,153,0.6); font-weight:800;">✅ 全部显示</button>
+                            <button type="button" class="sub-mini-act" id="btn-live-vis-all-off" style="background:rgba(244,63,94,0.25); color:#fecdd3; border-color:rgba(251,113,133,0.6); font-weight:800;">🚫 全部关闭(纯净画面)</button>
+                        </div>
+                    </div>
+                    <div class="live-vis-matrix-grid">
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="host-info" checked><span>👤 主播头像与昵称</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="host-likes" checked><span>👍 本场点赞数</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="follow-btn" checked><span>💗 关注按钮</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="aud-avatars" checked><span>👥 右上角观众头像</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="top-viewers" checked><span>🔥 右上在线人数</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="exit-btn" checked><span>✕ 右上关闭按钮</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="live-pill" checked><span>🔴 LIVE在线红标</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="brand-pill" checked><span>🏷️ 滚动精选标签</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="square-pill" checked><span>🧭 直播广场标签</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="sys-notice" checked><span>🛡️ 顶部绿色提示语</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="welcome-bar" checked><span>🎧 直播间欢迎语</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="gift-banner" checked><span>🎁 礼物进场小弹窗</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="chat-list" checked><span>💬 滚动弹幕列表</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="join-ticker" checked><span>🏃 底部「来了」进场条</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="float-hearts" checked><span>💜 右侧点赞飘心</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="bottom-input" checked><span>⌨️ 底部说点什么输入栏</span></label>
+                        <label class="live-vis-chip"><input type="checkbox" data-live-vis="bottom-icons" checked><span>🔘 底部右侧4个互动圆钮</span></label>
+                    </div>
                 </div>
 
                 <div class="form-grid-2">
                     <div class="form-row">
-                        <label>主播名 <a href="javascript:void(0)" id="btn-live-rand-name" style="color:#c084fc; text-decoration:none; margin-left:2px;">🎲随机</a></label>
+                        <label style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px;">
+                            <span>主播名与头像 <a href="javascript:void(0)" id="btn-live-rand-name" style="color:#c084fc; text-decoration:none; margin-left:2px;">🎲随机名</a> · <a href="javascript:void(0)" id="btn-live-rand-host-av" style="color:#a855f7; text-decoration:none;">🎲头像</a> · <a href="javascript:void(0)" id="btn-live-upload-host-av" style="color:#38bdf8; font-weight:700; text-decoration:none;">📤上传</a></span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭左上角主播头像与昵称"><input type="checkbox" data-live-vis="host-info" checked>显示</span>
+                        </label>
                         <div class="input-with-dice">
-                            <input type="text" id="in-live-host-name" value="小鹿同學" placeholder="输入主播昵称">
+                            <input type="text" id="in-live-host-name" value="小王小王" placeholder="输入主播昵称">
                             <button type="button" class="btn-inline-dice" id="btn-live-rand-name-btn" title="随机切换主播名">🎲</button>
+                            <button type="button" class="btn-inline-dice" id="btn-live-upload-host-av-btn" title="点击上传自定义主播头像" style="font-size:12px; background:rgba(14,165,233,0.28); border-color:rgba(56,189,248,0.55);">📤</button>
+                            <input type="file" id="in-live-host-avatar-file" accept="image/*" style="display:none;">
                         </div>
                     </div>
                     <div class="form-row">
-                        <label>主播ID <a href="javascript:void(0)" id="btn-live-rand-id" style="color:#c084fc; text-decoration:none; margin-left:2px;">🎲随机</a></label>
+                        <label style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px;">
+                            <span>本场点赞 (1千~200万) <a href="javascript:void(0)" id="btn-live-rand-id" style="color:#c084fc; text-decoration:none; margin-left:2px;">🎲随机</a></span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭本场点赞文字"><input type="checkbox" data-live-vis="host-likes" checked>显示</span>
+                        </label>
                         <div class="input-with-dice">
-                            <input type="text" id="in-live-host-id" value="8888" placeholder="输入主播ID">
-                            <button type="button" class="btn-inline-dice" id="btn-live-rand-id-btn" title="随机切换主播ID">🎲</button>
+                            <input type="text" id="in-live-host-id" value="25.6萬" placeholder="如 25.6萬、138.5萬">
+                            <button type="button" class="btn-inline-dice" id="btn-live-rand-id-btn" title="随机切换本场点赞 (1000~200万)">🎲</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="form-row">
+                        <label style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px;">
+                            <span>👤 抖音观众头像 <a href="javascript:void(0)" id="btn-live-rand-aud-av" style="color:#c084fc; text-decoration:none; margin-left:2px;">🎲随机</a> · <a href="javascript:void(0)" id="btn-live-upload-aud-av" style="color:#38bdf8; text-decoration:none;">📤上传</a></span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭右上角3位观众头像"><input type="checkbox" data-live-vis="aud-avatars" checked>显示</span>
+                        </label>
+                        <div class="input-with-dice">
+                            <select id="sel-live-aud-avatar-mode" style="flex:1;">
+                                <option value="overseas-mix" selected>🌏 海外华人真实社交混合 (IG自拍/生活照/萌宠/氛围)</option>
+                                <option value="real">👫 海外华人真人男女生活照 (IG/小红书男女自拍)</option>
+                                <option value="beauties">👩 海外华人美女日常自拍与探店生活照 (49+张)</option>
+                                <option value="guys">👦 海外华人潮男街拍与日常自拍 (36+张)</option>
+                                <option value="vibes">🌆 海外华人IG氛围感头像 (海边日落/跑车夜景/咖啡)</option>
+                                <option value="pets">🐱 海外华人真实居家猫狗萌宠实拍 (27+张)</option>
+                                <option value="anime">✨ 高质感二次元/潮流情头动漫头像</option>
+                            </select>
+                            <button type="button" class="btn-inline-dice" id="btn-live-rand-aud-av-btn" title="点击随机更换右上角 3 位海外华人观众头像">🎲</button>
+                            <button type="button" class="btn-inline-dice" id="btn-live-upload-aud-av-btn" title="上传自定义观众头像(可选1~3张)" style="font-size:12px;">📤</button>
+                            <input type="file" id="in-live-aud-avatar-file" accept="image/*" multiple style="display:none;">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <label style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px;">
+                            <span>🔥 在线人数 (1千~200万) <a href="javascript:void(0)" id="btn-live-rand-viewers" style="color:#c084fc; text-decoration:none; margin-left:2px;">🎲随机</a></span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭右上角在线人数胶囊"><input type="checkbox" data-live-vis="top-viewers" checked>显示</span>
+                        </label>
+                        <div class="input-with-dice">
+                            <input type="text" id="in-live-viewers-text" value="10.2萬" placeholder="如 10.2萬、25.3萬、168.5萬">
+                            <button type="button" class="btn-inline-dice" id="btn-live-rand-viewers-btn" title="随机生成 1000 ~ 200万 在线人数">🎲</button>
                         </div>
                     </div>
                 </div>
 
                 <div class="form-row">
                     <div class="range-box">
-                        <label>🔥 在线人数滑块 (实时联动左上角)</label>
-                        <span class="range-value" id="txt-live-viewers">2.9萬</span>
+                        <label style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span>📊 在线人数滑块调节 (联动右上角与左上角 LIVE)</span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭左上角红色 LIVE 在线人数胶囊"><input type="checkbox" data-live-vis="live-pill" checked>显示LIVE红标</span>
+                        </label>
+                        <span class="range-value" id="txt-live-viewers">10.2萬</span>
                     </div>
-                    <input type="range" id="in-live-viewers" min="0.1" max="50.0" step="0.1" value="2.9">
+                    <input type="range" id="in-live-viewers" min="1000" max="2000000" step="1000" value="102000">
                 </div>
 
-                <div class="form-row">
-                    <label>💬 直播弹幕内容批量编辑 (逗号或换行分隔)</label>
-                    <textarea id="in-live-danmaku-list" rows="3" style="width:100%; background:#0f1219; color:#f1f5f9; border:1px solid #2b3142; border-radius:6px; padding:6px 8px; font-size:12px; line-height:1.45; resize:vertical;">前排！, 主播好漂亮, 這首歌絕了, 666, 哈哈哈哈, 關注了, 求歌名, 聲音好甜, 打卡, 蹲一個歌單, 太治癒了, 主播加油, 已關注 比心, 主播聲音也太好聽了</textarea>
+                <!-- ★ 需求二：顶部「限时福利+Logo」标签区全维度定制面板（文字/位置拖动/字号/外框宽高/8种炫彩动画可开关） -->
+                <div id="live-cfg-box-brand-pill" style="margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: rgba(109, 40, 217, 0.14); border: 1px solid rgba(192, 132, 252, 0.38);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                        <span style="font-size:12px; font-weight:800; color:#f3e8ff; display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span>🏷️ 顶部「限时福利+Logo」标签定制 (可拖动移位 · 双击改字)</span>
+                            <a href="javascript:void(0)" id="btn-live-rand-brand-tag" style="color:#fde047; text-decoration:none; font-size:11.5px;">🎲随机组</a>
+                        </span>
+                        <div style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <label class="live-inline-vis-wrap" title="开启后多条话题自动轮播切换；关闭则固定显示当前选中话题">
+                                <input type="checkbox" id="sw-live-brand-carousel" checked>文字轮播
+                            </label>
+                            <label class="live-inline-vis-wrap" title="单独显示或隐藏顶部限时福利+Logo胶囊">
+                                <input type="checkbox" data-live-vis="brand-pill" checked>显示标签
+                            </label>
+                            <button type="button" class="sub-mini-act" id="btn-live-brand-reset" style="padding:1px 7px;" title="一键还原顶部标签默认位置、字号与外框尺寸">↺ 重置尺寸位置</button>
+                        </div>
+                    </div>
+
+                    <div class="form-grid-2" style="gap:6px; margin-bottom:6px;">
+                        <div class="form-row" style="margin:0;">
+                            <label style="font-size:11px;">编辑标签文字 (多条用 | 分隔支持轮播)</label>
+                            <div class="input-with-dice" style="gap:4px;">
+                                <input type="text" id="in-live-brand-tag" value="限時福利 | SuSu 精選 | 獨家未刪減 | 今晚9點開播 | 新人必看" placeholder="多条用 | 或逗号分隔，支持轮播">
+                                <button type="button" class="btn-inline-dice" id="btn-live-add-brand-topic" title="新增一条滚动话题标签" style="font-size:12px; font-weight:800; color:#a7f3d0;">＋</button>
+                                <button type="button" class="btn-inline-dice" id="btn-live-rand-brand-tag-btn" title="随机切换一组热门滚动话题">🎲</button>
+                            </div>
+                        </div>
+                        <div class="form-row" style="margin:0;">
+                            <label style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px; font-size:11px;">
+                                <span>🧭 右侧广场标签 <a href="javascript:void(0)" id="btn-live-rand-square-tag" style="color:#c084fc; text-decoration:none; margin-left:2px;">🎲随机</a></span>
+                                <span class="live-inline-vis-wrap" title="单独显示或关闭直播广场标签"><input type="checkbox" data-live-vis="square-pill" checked>广场</span>
+                            </label>
+                            <div class="input-with-dice" style="gap:4px;">
+                                <input type="text" id="in-live-square-tag" value="直播廣場" placeholder="如 直播廣場">
+                                <button type="button" class="btn-inline-dice" id="btn-live-rand-square-tag-btn" title="随机切换右侧广场标签">🎲</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="live-brand-topics-chips" style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:7px;"></div>
+
+                    <!-- 文字大小 + 外框宽高 + 拖拽坐标微调 -->
+                    <div class="form-grid-2" style="gap:8px; margin-bottom:5px;">
+                        <div class="form-row" style="margin:0;">
+                            <div class="range-box">
+                                <label style="font-size:11px;">🔤 标签文字大小</label>
+                                <span class="range-value" id="txt-live-brand-font-size">9px</span>
+                            </div>
+                            <input type="range" id="in-live-brand-font-size" min="7" max="16" step="0.5" value="9">
+                        </div>
+                        <div class="form-row" style="margin:0;">
+                            <div class="range-box">
+                                <label style="font-size:11px;">↔️ 外框宽度</label>
+                                <span class="range-value" id="txt-live-brand-box-w">92px</span>
+                            </div>
+                            <input type="range" id="in-live-brand-box-w" min="54" max="200" step="1" value="92">
+                        </div>
+                    </div>
+                    <div class="form-grid-2" style="gap:8px; margin-bottom:7px;">
+                        <div class="form-row" style="margin:0;">
+                            <div class="range-box">
+                                <label style="font-size:11px;">↕️ 外框高度</label>
+                                <span class="range-value" id="txt-live-brand-box-h">20px</span>
+                            </div>
+                            <input type="range" id="in-live-brand-box-h" min="15" max="36" step="1" value="20">
+                        </div>
+                        <div class="form-row" style="margin:0;">
+                            <div class="range-box">
+                                <label style="font-size:11px;">✥ 标签位置偏移 (也可直接拖画面)</label>
+                                <span class="range-value" id="txt-live-brand-pos">X:0 · Y:0</span>
+                            </div>
+                            <div style="display:flex; gap:5px; align-items:center;">
+                                <input type="range" id="in-live-brand-pos-x" min="-80" max="160" step="1" value="0" title="水平位置偏移 X">
+                                <input type="range" id="in-live-brand-pos-y" min="-36" max="180" step="1" value="0" title="垂直位置偏移 Y">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 文字炫彩/动画效果可视化下拉 + 快捷预览按钮面板 -->
+                    <div style="padding:6px 8px; border-radius:7px; background:rgba(15, 23, 42, 0.65); border:1px solid rgba(168, 85, 247, 0.32);">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+                            <label style="margin:0; font-size:11.5px; font-weight:800; color:#fde047; display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
+                                <input type="checkbox" id="sw-live-brand-anim" checked style="width:13px; height:13px; margin:0; accent-color:#a855f7;">
+                                <span>✨ 开启标签文字炫彩/动画效果</span>
+                            </label>
+                            <select id="sel-live-brand-anim" style="width:auto; min-width:148px; padding:2px 6px; font-size:11.5px; font-weight:700; color:#f3e8ff; background:#151926; border:1px solid rgba(192,132,252,0.5); border-radius:5px;">
+                                <option value="shimmer" selected>✨ 流光渐变 (推荐)</option>
+                                <option value="rainbow">🌈 彩虹渐变</option>
+                                <option value="breathe">💫 呼吸闪烁</option>
+                                <option value="typewriter">⌨️ 打字机</option>
+                                <option value="wave">〰️ 波浪抖动</option>
+                                <option value="bounce">🏀 缩放弹跳</option>
+                                <option value="spin">🔄 旋转动效</option>
+                                <option value="fade">🌫️ 渐隐渐现</option>
+                                <option value="none">🚫 无动画 (静态纯色)</option>
+                            </select>
+                        </div>
+                        <div class="live-brand-anim-btn-grid" id="live-brand-anim-btns">
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="none">🚫 无动画</button>
+                            <button type="button" class="live-brand-anim-pill-btn active" data-brand-anim="shimmer">✨ 流光渐变</button>
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="rainbow">🌈 彩虹渐变</button>
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="breathe">💫 呼吸闪烁</button>
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="typewriter">⌨️ 打字机</button>
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="wave">〰️ 波浪抖动</button>
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="bounce">🏀 缩放弹跳</button>
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="spin">🔄 旋转</button>
+                            <button type="button" class="live-brand-anim-pill-btn" data-brand-anim="fade">🌫️ 渐隐渐现</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 二点五、公屏上方官方精选欢迎语 & 系统提示语设置（支持自定义修改、随机切换、双击画面编辑、开关隐藏） -->
+                <div id="live-cfg-box-welcome" style="margin: 6px 0; padding: 7px 10px; border-radius: 8px; background: rgba(30, 41, 59, 0.55); border: 1px solid rgba(148, 163, 184, 0.28);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                        <span style="font-size:12px; font-weight:700; color:#e2e8f0;">📢 公屏顶部欢迎语 & 官方提示 (双击画面那段话可直接改)</span>
+                        <div style="display:flex; gap:10px; font-size:11.5px;">
+                            <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; margin:0; color:#cbd5e1;">
+                                <input type="checkbox" id="sw-live-show-welcome" checked>
+                                <span>显示「SuSu官方精选...」欢迎语</span>
+                            </label>
+                            <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; margin:0; color:#cbd5e1;">
+                                <input type="checkbox" id="sw-live-show-notice" checked>
+                                <span>显示顶部绿色公约提示</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="form-row" style="margin-bottom:5px;">
+                        <label>🎧 直播间欢迎语 (即「SuSu 官方精選直播間...」那段话) <a href="javascript:void(0)" id="btn-live-rand-welcome" style="color:#c084fc; text-decoration:none; margin-left:4px;">🎲随机换一句</a></label>
+                        <div class="input-with-dice">
+                            <input type="text" id="in-live-welcome-txt" value="SuSu 官方精選直播間，點關注不迷路，歡迎來到我的直播間！" placeholder="输入自定义直播间欢迎语...">
+                            <button type="button" class="btn-inline-dice" id="btn-live-rand-welcome-btn" title="随机切换直播间欢迎语">🎲</button>
+                        </div>
+                    </div>
+                    <div class="form-row" style="margin-bottom:0;">
+                        <label>🛡️ 顶部绿色系统提示语 <a href="javascript:void(0)" id="btn-live-rand-notice" style="color:#c084fc; text-decoration:none; margin-left:4px;">🎲随机换一句</a></label>
+                        <div class="input-with-dice">
+                            <input type="text" id="in-live-notice-txt" value="歡迎來到直播間！嚴禁未成年人直播或打賞消費。理性消費，謹防網絡詐騙。" placeholder="输入自定义顶部绿色提示语...">
+                            <button type="button" class="btn-inline-dice" id="btn-live-rand-notice-btn" title="随机切换顶部系统提示语">🎲</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 三、礼物进场提示条专属设置 -->
+                <div id="live-cfg-box-gift" style="margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: rgba(124, 58, 237, 0.14); border: 1px solid rgba(168, 85, 247, 0.35);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:6px;">
+                        <span style="font-size:12px; font-weight:700; color:#e9d5ff; display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span>🎁 礼物进场小弹窗 (双击画面可改)</span>
+                            <label class="live-inline-vis-wrap" title="单独显示或关闭礼物进场小弹窗"><input type="checkbox" data-live-vis="gift-banner" checked>显示弹窗</label>
+                        </span>
+                        <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:800; color:#fef08a; background:rgba(16,185,129,0.28); border:1px solid rgba(52,211,153,0.75); padding:2px 8px; border-radius:999px; cursor:pointer; margin:0;" title="默认自动开启：源源不断弹出不同真人送礼并带有连击数字跳动；取消勾选或将速度调为0档则完全静止固定不动">
+                                <input type="checkbox" id="sw-live-auto-cycle-gift" checked>
+                                <span id="txt-live-auto-gift-state">自动弹出轮播中</span>
+                            </label>
+                            <button type="button" class="sub-mini-act" id="btn-live-upload-gift-av" style="background:rgba(14,165,233,0.25); color:#bae6fd; border-color:rgba(56,189,248,0.5);" title="上传自定义送礼人头像(上传后将固定使用该头像，点换真人头像可恢复随机)">📤 上传头像</button>
+                            <input type="file" id="in-live-gift-avatar-file" accept="image/*" style="display:none;">
+                            <button type="button" class="sub-mini-act" id="btn-live-rand-gift-av" title="随机更换送礼人的真人头像">👤 换真人头像</button>
+                            <button type="button" class="sub-mini-act" id="btn-live-rand-gift-all" style="background:linear-gradient(90deg,#7c3aed,#ec4899); color:#ffffff; border-color:#fde047; font-weight:800;">🚀 立即弹一个</button>
+                        </div>
+                    </div>
+                    <!-- 礼物独立弹出与连击速度调节栏 (0~10档：0档静止不动，1~3档超级慢，4~10档常速至狂暴) -->
+                    <div class="form-row" style="margin-bottom:6px; padding:6px 8px; border-radius:7px; background:rgba(15,23,42,0.65); border:1px solid rgba(192,132,252,0.35);">
+                        <div class="range-box" style="margin-bottom:3px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px;">
+                            <label style="margin:0; font-size:11.5px; font-weight:800; color:#f3e8ff;">⚡ 礼物弹出与连击速度 (0档静止不动 · 1~3档超慢 · 10档极速)</label>
+                            <div style="display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                                <button type="button" class="sub-mini-act" id="btn-live-gift-spd-pause" style="padding:1px 7px; font-weight:800; background:rgba(244,63,94,0.25); color:#fecdd3; border-color:rgba(251,113,133,0.55);" title="一键设为 0 档：礼物固定静止不动，不自动轮播">⏸️静止</button>
+                                <button type="button" class="sub-mini-act" id="btn-live-gift-spd-down" style="padding:1px 7px; font-weight:800;" title="放慢礼物弹出与连击速度（最低可至25秒/个或0档静止）">➖慢</button>
+                                <span class="range-value" id="txt-live-gift-speed" style="color:#fde047; font-weight:800;">5档 · 3.5秒/个 (标准)</span>
+                                <button type="button" class="sub-mini-act" id="btn-live-gift-spd-up" style="padding:1px 7px; font-weight:800;" title="加快礼物弹出与连击速度">➕快</button>
+                            </div>
+                        </div>
+                        <input type="range" id="in-live-gift-speed" min="0" max="10" step="1" value="5">
+                    </div>
+                    <!-- ★ 新增：礼物入场数量自定义范围控制（最少几个 ~ 最多几个，全权由用户自己控制） -->
+                    <div class="form-row" style="margin-bottom:6px; padding:6px 8px; border-radius:7px; background:rgba(15,23,42,0.65); border:1px solid rgba(56,189,248,0.42);">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                            <label style="margin:0; font-size:11.5px; font-weight:800; color:#bae6fd;">🔢 礼物入场数量范围 (自定义最少几个 ~ 最多几个)</label>
+                            <span id="txt-live-gift-qty-range" style="font-size:11px; font-weight:800; color:#fde047;">当前范围：x1 ~ x10</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <div style="display:inline-flex; align-items:center; gap:4px; flex:1; min-width:115px;">
+                                <span style="font-size:11px; color:#cbd5e1; white-space:nowrap;">最少(个)</span>
+                                <input type="number" id="in-live-gift-min-qty" min="1" max="99999" step="1" value="1" style="width:68px; text-align:center; font-weight:800; color:#fde047;" title="礼物入场最少数量（最小为1）">
+                            </div>
+                            <span style="color:#94a3b8; font-weight:800;">~</span>
+                            <div style="display:inline-flex; align-items:center; gap:4px; flex:1; min-width:115px;">
+                                <span style="font-size:11px; color:#cbd5e1; white-space:nowrap;">最多(个)</span>
+                                <input type="number" id="in-live-gift-max-qty" min="1" max="99999" step="1" value="10" style="width:68px; text-align:center; font-weight:800; color:#fde047;" title="礼物入场最多数量（填与最少相同则固定该数量不变）">
+                            </div>
+                            <div style="display:inline-flex; align-items:center; gap:3px; flex-wrap:wrap;">
+                                <button type="button" class="sub-mini-act btn-gift-qty-preset" data-min="1" data-max="1" style="padding:2px 6px;" title="固定只送 1 个 (x1)">固定1个</button>
+                                <button type="button" class="sub-mini-act btn-gift-qty-preset" data-min="1" data-max="5" style="padding:2px 6px;" title="最少 1 个，最多 5 个 (适合嘉年华/火箭等大礼物)">1~5个</button>
+                                <button type="button" class="sub-mini-act btn-gift-qty-preset" data-min="1" data-max="10" style="padding:2px 6px;" title="最少 1 个，最多 10 个">1~10个</button>
+                                <button type="button" class="sub-mini-act btn-gift-qty-preset" data-min="1" data-max="99" style="padding:2px 6px;" title="最少 1 个，最多 99 个">1~99个</button>
+                                <button type="button" class="sub-mini-act btn-gift-qty-preset" data-min="10" data-max="520" style="padding:2px 6px;" title="最少 10 个，最多 520 个 (适合小心心/玫瑰等小礼物)">10~520个</button>
+                            </div>
+                        </div>
+                    </div>
+                    <!-- ★ 送礼停留时间（默认1秒）+ 消失动画时间 + 两次送礼间隔时间（没人送礼物空窗期）全自由控制 -->
+                    <div class="form-row" style="margin-bottom:6px; padding:6px 8px; border-radius:7px; background:rgba(15,23,42,0.68); border:1px solid rgba(16,185,129,0.45);">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                            <label style="margin:0; font-size:11.5px; font-weight:800; color:#a7f3d0; display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
+                                <input type="checkbox" id="sw-live-gift-empty-gap" checked style="width:13px; height:13px; margin:0; accent-color:#10b981; cursor:pointer;">
+                                <span>⏱️ 送完即消失 · 间隔再有人送礼 (每次换不同头像/名字/礼物)</span>
+                            </label>
+                            <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                                <span id="txt-live-gift-gap-status" style="font-size:11px; font-weight:800; color:#a7f3d0;">(🎁 停留1s · 消失0.4s · 间隔1~3s)</span>
+                                <button type="button" class="sub-mini-act" id="btn-live-toggle-gift-gap-now" style="padding:1px 7px; background:rgba(16,185,129,0.22); color:#a7f3d0; border-color:rgba(52,211,153,0.55); font-weight:800;" title="点击立即进入「没人送礼物」空窗隐藏状态，再点立即弹出下一位新送礼人">🙈 立即空窗/弹出</button>
+                            </div>
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; margin-bottom:5px;">
+                            <div style="display:flex; flex-direction:column; gap:2px; background:rgba(30,41,59,0.65); padding:4px 6px; border-radius:5px; border:1px solid rgba(250,204,21,0.3);">
+                                <span style="font-size:10.5px; color:#fef08a; white-space:nowrap; font-weight:700;">送礼停留(秒)</span>
+                                <input type="number" id="in-live-gift-stay-sec" min="0.3" max="60" step="0.1" value="1.0" style="width:100%; text-align:center; font-weight:800; color:#fde047;" title="每次有人送礼弹出后，在画面上停留展示几秒（默认 1.0 秒）">
+                            </div>
+                            <div style="display:flex; flex-direction:column; gap:2px; background:rgba(30,41,59,0.65); padding:4px 6px; border-radius:5px; border:1px solid rgba(244,114,182,0.3);">
+                                <span style="font-size:10.5px; color:#fbcfe8; white-space:nowrap; font-weight:700;">消失时间(秒)</span>
+                                <input type="number" id="in-live-gift-fade-sec" min="0.1" max="5" step="0.1" value="0.4" style="width:100%; text-align:center; font-weight:800; color:#f472b6;" title="送完礼物后弹窗淡出消失所花的时间（默认 0.4 秒）">
+                            </div>
+                            <div style="display:flex; flex-direction:column; gap:2px; background:rgba(30,41,59,0.65); padding:4px 6px; border-radius:5px; border:1px solid rgba(52,211,153,0.3);">
+                                <span style="font-size:10.5px; color:#a7f3d0; white-space:nowrap; font-weight:700;">最短间隔(秒)</span>
+                                <input type="number" id="in-live-gift-gap-min" min="0" max="300" step="0.5" value="1.0" style="width:100%; text-align:center; font-weight:800; color:#6ee7b7;" title="礼物消失后，最短隔多少秒没人送礼再弹出下一个人（填0为无空窗）">
+                            </div>
+                            <div style="display:flex; flex-direction:column; gap:2px; background:rgba(30,41,59,0.65); padding:4px 6px; border-radius:5px; border:1px solid rgba(52,211,153,0.3);">
+                                <span style="font-size:10.5px; color:#a7f3d0; white-space:nowrap; font-weight:700;">最长间隔(秒)</span>
+                                <input type="number" id="in-live-gift-gap-max" min="0" max="300" step="0.5" value="3.0" style="width:100%; text-align:center; font-weight:800; color:#6ee7b7;" title="礼物消失后，最长隔多少秒没人送礼再弹出下一个人">
+                            </div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                            <span style="font-size:10.5px; color:#94a3b8;">快捷节奏：</span>
+                            <button type="button" class="sub-mini-act btn-gift-gap-preset" data-stay="1.0" data-fade="0.4" data-gap-min="1.0" data-gap-max="3.0" style="padding:2px 6px;" title="默认推荐：每次送礼停留1秒，0.4秒消失，间隔1~3秒换下一个人送礼">标准(停1s·隔1~3s)</button>
+                            <button type="button" class="sub-mini-act btn-gift-gap-preset" data-stay="1.0" data-fade="0.3" data-gap-min="0.5" data-gap-max="1.5" style="padding:2px 6px;" title="紧凑热闹：每次停留1秒，0.3秒消失，间隔0.5~1.5秒换下一个人">紧凑(停1s·隔0.5~1.5s)</button>
+                            <button type="button" class="sub-mini-act btn-gift-gap-preset" data-stay="1.5" data-fade="0.5" data-gap-min="2.0" data-gap-max="5.0" style="padding:2px 6px;" title="自然节奏：每次停留1.5秒，0.5秒消失，间隔2~5秒换下一个人">自然(停1.5s·隔2~5s)</button>
+                            <button type="button" class="sub-mini-act btn-gift-gap-preset" data-stay="2.0" data-fade="0.6" data-gap-min="4.0" data-gap-max="9.0" style="padding:2px 6px;" title="慢速冷清：每次停留2秒，0.6秒消失，间隔4~9秒换下一个人">慢间隔(停2s·隔4~9s)</button>
+                            <button type="button" class="sub-mini-act btn-gift-gap-preset" data-stay="1.0" data-fade="0.25" data-gap-min="0" data-gap-max="0" style="padding:2px 6px;" title="0秒空窗：前一个人停留1秒消失后立即弹出下一个人">连弹(停1s·0s间隔)</button>
+                        </div>
+                    </div>
+                    <div class="form-grid-2">
+                        <div class="form-row">
+                            <label>送礼用户名 <a href="javascript:void(0)" id="btn-live-rand-gift-user" style="color:#c084fc; text-decoration:none;">🎲</a></label>
+                            <div class="input-with-dice">
+                                <input type="text" id="in-live-gift-user" value="皓哥" placeholder="如 皓哥">
+                                <button type="button" class="btn-inline-dice" id="btn-live-rand-gift-user-btn" title="随机送礼用户名与真人头像">🎲</button>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <label>礼物名称 <a href="javascript:void(0)" id="btn-live-rand-gift-name" style="color:#c084fc; text-decoration:none;">🎲</a></label>
+                            <div class="input-with-dice">
+                                <input type="text" id="in-live-gift-name" value="送 嘉年華" placeholder="如 送 嘉年華、送 超級火箭">
+                                <button type="button" class="btn-inline-dice" id="btn-live-rand-gift-name-btn" title="随机切换礼物与对应图标">🎲</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-grid-2" style="margin-top:4px;">
+                        <div class="form-row">
+                            <label>礼物图标 (自动匹配或任选) <a href="javascript:void(0)" id="btn-live-rand-gift-icon" style="color:#c084fc; text-decoration:none;">🎲</a></label>
+                            <div class="input-with-dice" style="gap:4px;">
+                                <select id="sel-live-gift-preset" style="flex:1; min-width:0;">
+                                    <option value="🎠|送 嘉年華|#9333ea" selected>🎠 嘉年華 (皇室紫金)</option>
+                                    <option value="🚀|豪刷 超級火箭|#dc2626">🚀 超級火箭 (烈焰赤金)</option>
+                                    <option value="🏎️|空降 至尊跑車|#2563eb">🏎️ 至尊跑車 (电光蓝紫)</option>
+                                    <option value="🛩️|送出 私人飛機|#4f46e5">🛩️ 私人飛機 (深空靛紫)</option>
+                                    <option value="🏰|點亮 夢幻城堡|#7c3aed">🏰 夢幻城堡 (梦幻星紫)</option>
+                                    <option value="👑|加冕 紫金皇冠|#b45309">👑 紫金皇冠 (鎏金琥珀)</option>
+                                    <option value="💎|贈送 璀璨鑽石|#0284c7">💎 璀璨鑽石 (冰晶蓝紫)</option>
+                                    <option value="🎆|綻放 浪漫煙花|#db2777">🎆 浪漫煙花 (霓虹玫紫)</option>
+                                    <option value="🌌|送出 浪漫星河|#6d28d9">🌌 浪漫星河 (星河蓝紫)</option>
+                                    <option value="🌹|贈送 99朵玫瑰|#e11d48">🌹 99朵玫瑰 (魅惑玫瑰)</option>
+                                    <option value="🎈|送 告白氣球|#ec4899">🎈 告白氣球 (甜心粉紫)</option>
+                                    <option value="🍭|投餵 彩虹棒棒糖|#a855f7">🍭 彩虹棒棒糖 (糖果幻彩)</option>
+                                    <option value="🕶️|送 酷炫墨鏡|#0f766e">🕶️ 酷炫墨鏡 (潮酷暗青)</option>
+                                    <option value="✨|揮舞 粉絲螢光棒|#8b5cf6">✨ 粉絲螢光棒 (应援霓虹)</option>
+                                    <option value="🍾|開啟 皇家香檳|#ca8a04">🍾 皇家香檳 (香槟流金)</option>
+                                    <option value="💗|送 小心心|#7c3aed">💗 小心心 (经典粉紫)</option>
+                                </select>
+                                <input type="text" id="in-live-gift-icon" value="🎠" title="可自定义输入任意礼物 Emoji 图标" style="width:38px; text-align:center; padding:4px 2px;">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <label>连击数字与弹窗底色 <a href="javascript:void(0)" id="btn-live-rand-gift-count" style="color:#c084fc; text-decoration:none;">🎲数字</a> · <a href="javascript:void(0)" id="btn-live-rand-gift-color" style="color:#c084fc; text-decoration:none;">🎲底色</a></label>
+                            <div style="display:flex; align-items:center; gap:5px;">
+                                <input type="text" id="in-live-gift-count" value="x9" placeholder="如 x9、66、520" style="width:52%;">
+                                <button type="button" class="btn-inline-dice" id="btn-live-rand-gift-count-btn" title="随机连击数字">🎲</button>
+                                <input type="color" id="in-live-gift-color" value="#9333ea" style="width:30px; height:28px; padding:0; border:1px solid #334155; border-radius:5px; background:transparent; cursor:pointer; flex-shrink:0;">
+                                <input type="text" id="in-live-gift-color-hex" value="#9333ea" style="display:none;">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ★ 需求四：AI 暗号互动功能重构（默认关闭；开启后可编辑主题与暗号，默认暗号 4748，含可编辑参考案例模板） -->
+                <div id="live-cfg-box-ai-secret" style="margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(251, 191, 36, 0.38);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                        <span style="font-size:12px; font-weight:800; color:#fde68a; display:inline-flex; align-items:center; gap:6px;">
+                            <span>🔑 AI 暗号互动与主题弹幕</span>
+                            <span id="txt-live-secret-state-badge" style="font-size:10.5px; padding:1px 6px; border-radius:999px; background:rgba(100,116,139,0.35); color:#cbd5e1; font-weight:700;">默认已关闭</span>
+                        </span>
+                        <label class="ios-toggle" title="默认关闭；手动开启后在直播间醒目展示暗号引导并支持围绕主题生成真实弹幕">
+                            <input type="checkbox" id="sw-live-ai-secret">
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+
+                    <div id="box-live-ai-secret-body" style="display:none; margin-top:8px; padding-top:8px; border-top:1px dashed rgba(251, 191, 36, 0.3);">
+                        <div class="form-grid-2" style="gap:6px; margin-bottom:6px;">
+                            <div class="form-row" style="margin:0;">
+                                <label style="font-size:11px; color:#fef08a;">🎯 AI 生成主题 (围绕什么主题生成弹幕)</label>
+                                <input type="text" id="in-live-secret-theme" value="夸主播今天这套穿搭好看" placeholder="例：夸主播穿搭 / 求链接 / 聊今天心情">
+                            </div>
+                            <div class="form-row" style="margin:0;">
+                                <label style="font-size:11px; color:#fef08a;">🔢 观众互动暗号 (默认 4748)</label>
+                                <input type="text" id="in-live-secret-code" value="4748" placeholder="默认暗号 4748">
+                            </div>
+                        </div>
+
+                        <div class="form-grid-2" style="gap:6px; margin-bottom:7px;">
+                            <div class="form-row" style="margin:0;">
+                                <label style="font-size:11px;">📢 直播间醒目展示位置</label>
+                                <select id="sel-live-secret-pos">
+                                    <option value="guide-bar" selected>醒目弹幕引导条 (推荐)</option>
+                                    <option value="top-pill">顶部标签区暗号胶囊</option>
+                                    <option value="both">顶部胶囊 + 引导条同时展示</option>
+                                </select>
+                            </div>
+                            <div class="form-row" style="margin:0;">
+                                <label style="font-size:11px;">💬 引导条文案 ({code} 自动替换暗号)</label>
+                                <input type="text" id="in-live-secret-guide-txt" value="公屏發送暗號【{code}】觸發專屬互動彈幕" placeholder="公屏發送暗號【{code}】觸發專屬互動">
+                            </div>
+                        </div>
+
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:7px;">
+                            <span style="font-size:11px; color:#cbd5e1;">💡 观众在底部输入框发送暗号，或点击右侧按钮即可生成对应主题真人弹幕</span>
+                            <button type="button" class="sub-mini-act" id="btn-live-secret-gen-dm" style="background:linear-gradient(90deg,#d97706,#db2777); color:#fff; border:1px solid #fde047; font-weight:800; padding:3px 10px;">🤖 按主题+暗号生成弹幕</button>
+                        </div>
+
+                        <!-- 可编辑参考案例模板（供主播参考、直接修改或一键照抄套用） -->
+                        <div style="padding:7px 9px; border-radius:7px; background:rgba(15, 23, 42, 0.72); border:1px solid rgba(251, 191, 36, 0.28);">
+                            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                                <span style="font-size:11px; font-weight:800; color:#fde047;">📝 参考案例示例模板 (可直接编辑修改 · 一键照抄套用)</span>
+                                <button type="button" class="sub-mini-act" id="btn-live-apply-secret-example" style="padding:1px 8px; background:rgba(245,158,11,0.25); color:#fef08a; border-color:rgba(251,191,36,0.55); font-weight:700;">📋 套用此示例</button>
+                            </div>
+                            <div class="form-grid-2" style="gap:5px; margin-bottom:4px;">
+                                <div class="form-row" style="margin:0;">
+                                    <label style="font-size:10.5px; color:#94a3b8;">主题示例：</label>
+                                    <input type="text" id="in-live-secret-ex-theme" value="夸主播今天这套穿搭好看" style="font-size:11px;">
+                                </div>
+                                <div class="form-row" style="margin:0;">
+                                    <label style="font-size:10.5px; color:#94a3b8;">暗号示例：</label>
+                                    <input type="text" id="in-live-secret-ex-code" value="4748" style="font-size:11px;">
+                                </div>
+                            </div>
+                            <div class="form-row" style="margin:0;">
+                                <label style="font-size:10.5px; color:#94a3b8;">说明示例：</label>
+                                <input type="text" id="in-live-secret-ex-desc" value="观众在直播间发送 4748，即可触发对应主题的弹幕" style="font-size:11px;">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-row" id="live-cfg-box-danmaku">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                        <label style="margin:0; display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span>💬 滚动弹幕列表 (双击画面任意弹幕可改等级/管/昵称/内容)</span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭公屏滚动弹幕列表"><input type="checkbox" data-live-vis="chat-list" checked>显示弹幕</span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭底部「XXX 来了」进场提示条"><input type="checkbox" data-live-vis="join-ticker" checked>显示进场条</span>
+                        </label>
+                        <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                            <button type="button" class="sub-mini-act" id="btn-live-dm-zoom-2" style="background:linear-gradient(90deg,#0284c7,#7c3aed); color:#fff; border:1px solid #fde047; font-weight:800; padding:3px 9px;" title="放大直播间底部评论与礼物区，方便看清并调整细节">🔍 放大查看</button>
+                            <button type="button" class="sub-mini-act" id="btn-live-dm-reset-2" style="background:rgba(245,158,11,0.28); color:#fef08a; border:1px solid rgba(250,204,21,0.75); font-weight:800; padding:3px 8px;" title="一键还原放大状态与默认标准尺寸">↺ 重置大小</button>
+                            <button type="button" class="sub-mini-act" id="btn-live-ai-match-dm" style="background:linear-gradient(90deg,#7c3aed,#ec4899); color:#fff; border:none; font-weight:700; padding:3px 8px;" title="使用 AI 识别当前上传的视频或图片画面，自动生成匹配的弹幕话术（每次间隔不少于30秒）">🤖 AI 識別視頻/圖片配彈幕</button>
+                            <button type="button" class="sub-mini-act" id="btn-live-rand-dm-batch" title="从多场景弹幕库随机换一批分行弹幕">🎲 換一批</button>
+                            <button type="button" class="sub-mini-act" id="btn-live-split-dm-lines" title="把逗号或空格分隔的弹幕一键拆分为每行一条">↵ 一鍵分行</button>
+                            <button type="button" class="sub-mini-act" id="btn-live-toggle-ai-cfg" title="配置可选的云端视觉大模型 Key (Gemini / GAS)">⚙️ 雲端AI</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:5px; font-size:11.5px; color:#cbd5e1;">
+                        <div style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; margin:0; color:#e9d5ff;">
+                                <input type="checkbox" id="sw-live-auto-ai-dm" checked>
+                                <span>自動AI配彈幕</span>
+                            </label>
+                            <span class="ai-dm-count-ctl" title="設置一次性生成多少條彈幕（默認25條，最高150條）">
+                                <span>每次生成</span>
+                                <input type="number" id="in-live-ai-dm-count" min="1" max="150" value="25" class="ai-dm-count-inp">
+                                <span>條</span>
+                                <button type="button" class="ai-cnt-qbtn is-active" data-cnt="25" data-ai-cnt="25">25</button>
+                                <button type="button" class="ai-cnt-qbtn" data-cnt="50" data-ai-cnt="50">50</button>
+                                <button type="button" class="ai-cnt-qbtn" data-cnt="100" data-ai-cnt="100">100</button>
+                                <button type="button" class="ai-cnt-qbtn" data-cnt="150" data-ai-cnt="150">150</button>
+                            </span>
+                        </div>
+                        <div class="ai-status-with-secret">
+                            <span id="txt-live-ai-status" style="color:#34d399; font-size:11px; font-weight:700;">⚡ Flash AI 就緒 (30s冷卻 · 今日剩餘 40/40)</span>
+                            <label class="ai-unl-mini-toggle" title="進階權限開關">
+                                <input type="checkbox" id="sw-live-ai-unl">
+                                <span class="ai-unl-mini-slider"></span>
+                            </label>
+                            <span class="ai-unl-pwd-pop" id="box-live-ai-unl-pwd" style="display:none;">
+                                <input type="password" id="in-live-ai-unl-pwd" class="ai-unl-pwd-inp" placeholder="密碼" autocomplete="off">
+                                <button type="button" id="btn-live-ai-unl-ok" class="ai-unl-pwd-btn">✓</button>
+                            </span>
+                        </div>
+                    </div>
+                    <div id="box-live-ai-vision-cfg" style="display:none; margin-bottom:6px; padding:8px 10px; border-radius:7px; background:rgba(15,23,42,0.92); border:1px solid rgba(168,85,247,0.55); font-size:11.5px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                            <span style="color:#e9d5ff; font-weight:700;">🔑 團隊共享 Gemini 3.8 Flash 已內置 (口令: 0000 · 30秒冷卻 · 每人每日40次)</span>
+                            <div style="display:flex; gap:4px;">
+                                <button type="button" class="sub-mini-act" id="btn-live-save-ai-key" style="background:rgba(16,185,129,0.28); color:#a7f3d0; border-color:rgba(52,211,153,0.5);">💾 保存並測試AI</button>
+                                <button type="button" class="sub-mini-act" id="btn-live-share-ai-key" style="background:rgba(56,189,248,0.25); color:#bae6fd; border-color:rgba(56,189,248,0.5);" title="複製帶此 Key 的全員共享連結">🌐 生成全員共享連結</button>
+                            </div>
+                        </div>
+                        <div class="form-grid-2" style="gap:6px;">
+                            <div class="form-row" style="margin:0;">
+                                <label style="font-size:11px; color:#cbd5e1;">自定義備用 API Key (留空則默認使用已內置的團隊共享 Key)</label>
+                                <input type="password" id="in-live-ai-gemini-key" placeholder="已內置團隊共享 Gemini Flash 秘鑰 (可選填覆蓋)" style="font-size:11.5px; font-family:monospace;">
+                            </div>
+                            <div class="form-row" style="margin:0;">
+                                <label style="font-size:11px; color:#cbd5e1;">團隊訪問口令 (首次驗證 0000 後自動記住)</label>
+                                <input type="text" id="in-live-ai-gas-url" value="0000" placeholder="輸入團隊口令 0000 解鎖雲端 AI" style="font-size:11.5px;">
+                            </div>
+                        </div>
+                    </div>
+                    <textarea id="in-live-danmaku-list" rows="7" style="width:100%; background:#0f1219; color:#f1f5f9; border:1px solid #2b3142; border-radius:6px; padding:6px 8px; font-size:12px; line-height:1.5; resize:vertical;">溫哥華老陳：剛下班打開手機就刷到你開播了，今天畫面也太清楚了吧😂
+多倫多阿豪 來了
+Kevin林：這套搭配看著真舒服，在北美這邊很少見到這麼耐看的風格👍
+新山阿杰：哈哈哈哈剛才那個小表情笑死我了，差點把嘴裡的咖啡噴出來
+法拉盛阿凱 來了
+墨爾本大衛：主播今天狀態真不錯啊，說話聲音聽著特別放鬆自然☕
+硅谷工程師阿哲：蹲了好幾天終於趕上現場直播了，今天準備播到幾點呀
+吉隆坡家豪 來了
+志豪_TW：😄這波操作確實666，換成我估計早就笑場撐不住了
+九龍塘老周：剛從朋友那邊推薦過來的，前排先點個關注不迷路👌
+悉尼唐人街阿強 來了
+Eric張：請問背景裡那個小擺件是在哪裡買的呀，看著挺有意思👀
+西雅圖老林：👏
+檳城老街阿輝：聽主播聊天真的挺解壓的，在海外加班完過來歇一會兒
+曼徹斯特老高 來了
+台北信義區小柔：今天這個燈光打得剛剛好，整個人看著特別有精神😘
+布魯克林阿Ken：剛進來就看到這麼熱鬧，直播間裡有沒有老鄉出來冒個泡
+東京新宿老李 來了
+裕廊東阿文：一點都不卡頓，連聲音都這麼清晰，給技術加個雞腿🍺
+奧克蘭北岸阿明：💪
+休斯頓老張：哈哈哈評論區老哥們說話都太逗了，刷了半小時捨不得划走🤣
+卡爾加里老鄭 來了
+台中阿宏：主播平時都是這個點開播嗎，我記一下時間明天繼續來蹲
+橫濱海風Ryan：這段互動真的自然，比那些照著稿子念的直播好看太多了😊
+銅鑼灣阿詩：❤️</textarea>
                 </div>
 
                 <div class="form-grid-2">
                     <div class="form-row">
-                        <label>🎨 弹幕颜色 (即时生效)</label>
+                        <label>🎨 弹幕文字颜色 (默认白色)</label>
                         <div style="display:flex; align-items:center; gap:6px;">
-                            <input type="color" id="in-live-dm-color" value="#f472b6" style="width:34px; height:28px; padding:0; border:1px solid #334155; border-radius:5px; background:transparent; cursor:pointer;">
-                            <input type="text" id="in-live-dm-color-hex" value="#f472b6" style="flex:1; font-family:monospace; font-size:11.5px;">
+                            <input type="color" id="in-live-dm-color" value="#ffffff" style="width:34px; height:28px; padding:0; border:1px solid #334155; border-radius:5px; background:transparent; cursor:pointer;">
+                            <input type="text" id="in-live-dm-color-hex" value="#ffffff" style="flex:1; font-family:monospace; font-size:11.5px;">
                         </div>
                     </div>
                     <div class="form-row">
-                        <label>💗 关注按钮颜色 (粉色默认)</label>
+                        <label style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px;">
+                            <span>💗 关注按钮颜色 (粉色默认)</span>
+                            <span class="live-inline-vis-wrap" title="单独显示或关闭左上角关注按钮"><input type="checkbox" data-live-vis="follow-btn" checked>显示关注</span>
+                        </label>
                         <div style="display:flex; align-items:center; gap:6px;">
                             <input type="color" id="in-live-follow-color" value="#f43f5e" style="width:34px; height:28px; padding:0; border:1px solid #334155; border-radius:5px; background:transparent; cursor:pointer;">
                             <input type="text" id="in-live-follow-color-hex" value="#f43f5e" style="flex:1; font-family:monospace; font-size:11.5px;">
@@ -2417,12 +3256,124 @@
                     </div>
                 </div>
 
-                <div class="form-row">
-                    <div class="range-box">
-                        <label>⚡ 弹幕滚动速度</label>
-                        <span class="range-value" id="txt-live-dm-speed">5 (标准)</span>
+                <!-- ★ 彻底分开的两块控制：块1 = 评论区区域大小与挪位置（不改字号）；块2 = 里面弹幕文字独立放大缩小（不改区域框体） -->
+                <div class="form-grid-2" style="align-items:stretch;">
+                    <div class="form-row" style="background:rgba(14,165,233,0.08); border:1px solid rgba(56,189,248,0.42); border-radius:8px; padding:7px 9px; margin-bottom:0;">
+                        <div class="range-box" style="flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                            <label style="color:#7dd3fc; font-weight:800; display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                                <span>📦 1. 评论区区域大小与位置</span>
+                                <button type="button" class="sub-mini-act" id="btn-live-panel-area-down" style="padding:1px 6px; font-size:10.5px; background:rgba(14,165,233,0.22); color:#bae6fd; border-color:rgba(56,189,248,0.55);" title="缩小评论区区域（不改变里面的弹幕文字大小）">框-</button>
+                                <button type="button" class="sub-mini-act" id="btn-live-panel-area-up" style="padding:1px 6px; font-size:10.5px; background:rgba(14,165,233,0.22); color:#bae6fd; border-color:rgba(56,189,248,0.55);" title="放大评论区区域（不改变里面的弹幕文字大小）">框+</button>
+                                <button type="button" class="sub-mini-act" id="btn-live-reset-dm-pos" style="padding:1px 6px; font-size:10.5px;" title="仅将挪动过的评论区位置归零">✥位置归零</button>
+                                <button type="button" class="sub-mini-act" id="btn-live-reset-dm-area" style="padding:1px 6px; font-size:10.5px; color:#fef08a; border-color:rgba(250,204,21,0.55);" title="仅重置评论区框体大小与位置（保留弹幕文字字号不变）">↺重置区域</button>
+                            </label>
+                            <span class="range-value" id="txt-live-dm-area" style="color:#7dd3fc;">宽93% · 5行 · 框100%</span>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:5px;">
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <span style="font-size:10.5px; color:#cbd5e1; white-space:nowrap; width:54px;">区域宽度</span>
+                                <input type="range" id="in-live-dm-area-width" min="45" max="100" step="1" value="93" title="独立调节评论区框体宽度 (45%~100%)，不改变文字大小" style="flex:1;">
+                            </div>
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <span style="font-size:10.5px; color:#cbd5e1; white-space:nowrap; width:54px;">区域行数</span>
+                                <input type="range" id="in-live-dm-max-rows" min="2" max="12" step="1" value="5" title="独立调节评论区纵向高度/显示行数 (2~12行)，不改变文字大小" style="flex:1;">
+                            </div>
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <span style="font-size:10.5px; color:#cbd5e1; white-space:nowrap; width:54px;">框体缩放</span>
+                                <input type="range" id="in-live-dm-box-scale" min="70" max="180" step="5" value="100" title="独立放大/缩小评论区气泡框边距与行距 (70%~180%)，不改变里面弹幕文字大小" style="flex:1;">
+                            </div>
+                        </div>
                     </div>
-                    <input type="range" id="in-live-dm-speed" min="1" max="10" step="1" value="5">
+
+                    <div class="form-row" style="background:rgba(168,85,247,0.09); border:1px solid rgba(192,132,252,0.48); border-radius:8px; padding:7px 9px; margin-bottom:0; display:flex; flex-direction:column; justify-content:space-between;">
+                        <div>
+                            <div class="range-box" style="flex-wrap:wrap; gap:4px; margin-bottom:6px;">
+                                <label style="color:#e9d5ff; font-weight:800; display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                                    <span>🔤 2. 弹幕文字独立放大缩小</span>
+                                    <button type="button" class="sub-mini-act" id="btn-live-panel-font-down" style="padding:1px 7px; font-size:10.5px; background:rgba(168,85,247,0.28); color:#f3e8ff; border-color:rgba(192,132,252,0.65);" title="单独缩小里面的弹幕文字大小（不改变评论区框体大小与位置）">字-</button>
+                                    <button type="button" class="sub-mini-act" id="btn-live-panel-font-up" style="padding:1px 7px; font-size:10.5px; background:rgba(168,85,247,0.28); color:#f3e8ff; border-color:rgba(192,132,252,0.65);" title="单独放大里面的弹幕文字大小（不改变评论区框体大小与位置）">字+</button>
+                                    <button type="button" class="sub-mini-act" id="btn-live-reset-dm-font" style="padding:1px 6px; font-size:10.5px; color:#fef08a; border-color:rgba(250,204,21,0.55);" title="仅还原弹幕文字为 100% 标准大小（保留评论区框体大小与位置不变）">↺重置字号</button>
+                                </label>
+                                <span class="range-value" id="txt-live-dm-scale" style="color:#f0abfc;">100% (标准)</span>
+                            </div>
+                            <input type="range" id="in-live-dm-scale" min="60" max="260" step="5" value="100" title="独立放大/缩小评论区里面的弹幕文字字号 (60%~260%)，不改变评论区框体宽高与位置">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-top:6px; padding-top:5px; border-top:1px dashed rgba(192,132,252,0.25); font-size:10.5px; color:#cbd5e1;">
+                            <span>💡 区域框体与文字字号完全独立分开</span>
+                            <div style="display:inline-flex; gap:4px;">
+                                <button type="button" id="btn-live-toggle-zoom-edit" style="background:linear-gradient(90deg,#0284c7,#7c3aed); color:#fff; border:1px solid #fde047; border-radius:999px; padding:1.5px 8px; font-size:10.5px; font-weight:800; cursor:pointer;">🔍放大查看细节</button>
+                                <button type="button" id="btn-live-reset-dm-size" style="background:rgba(245,158,11,0.28); color:#fef08a; border:1px solid rgba(250,204,21,0.75); border-radius:999px; padding:1.5px 8px; font-size:10.5px; font-weight:800; cursor:pointer;" title="一键同时重置评论区区域、位置与弹幕文字大小">↺全部重置</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="form-row">
+                        <div class="range-box" style="flex-wrap:wrap; gap:4px;">
+                            <label style="display:inline-flex; align-items:center; gap:5px;">
+                                <span>⚡ 弹幕滚动速度 (0档静止·1~3超慢)</span>
+                                <button type="button" class="sub-mini-act" id="btn-live-dm-spd-pause" style="padding:0 6px; font-size:10.5px; background:rgba(244,63,94,0.25); color:#fecdd3; border-color:rgba(251,113,133,0.55);" title="一键将弹幕设为 0 档静止不动">⏸️静止</button>
+                            </label>
+                            <span class="range-value" id="txt-live-dm-speed">5 (标准·1.5秒/条)</span>
+                        </div>
+                        <input type="range" id="in-live-dm-speed" min="0" max="10" step="1" value="5">
+                    </div>
+                    <div class="form-row">
+                        <div class="range-box">
+                            <label style="display:inline-flex; align-items:center; gap:5px;">
+                                <span>💜 右侧飘心密度 (0档关闭)</span>
+                                <span class="live-inline-vis-wrap" title="单独显示或关闭右侧彩色点赞飘心"><input type="checkbox" data-live-vis="float-hearts" checked>显示</span>
+                            </label>
+                            <span class="range-value" id="txt-live-heart-density">5 (热闹)</span>
+                        </div>
+                        <input type="range" id="in-live-heart-density" min="0" max="10" step="1" value="5">
+                    </div>
+                </div>
+
+                <div class="switch-grid-2" style="margin-top:4px;">
+                    <div class="switch-tile">
+                        <span>🌈 彩色/彩虹用户名</span>
+                        <label class="ios-toggle">
+                            <input type="checkbox" id="sw-live-rainbow-nick" checked>
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+                    <div class="switch-tile">
+                        <span>🔄 公屏弹幕自动滚动</span>
+                        <label class="ios-toggle" title="开启后直播间公屏弹幕自动向上滚动推进；鼠标悬停在弹幕区或双击编辑单条弹幕时自动暂停">
+                            <input type="checkbox" id="sw-live-auto-roll-dm" checked>
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+                    <div class="switch-tile">
+                        <span>💜 弹幕行右侧紫心</span>
+                        <label class="ios-toggle">
+                            <input type="checkbox" id="sw-live-dm-row-heart">
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+                    <div class="switch-tile">
+                        <span>⌨️ 底部「说点什么」输入栏</span>
+                        <label class="ios-toggle">
+                            <input type="checkbox" data-live-vis="bottom-input" checked>
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+                    <div class="switch-tile">
+                        <span>🔘 底部右侧 4 个圆形互动图标</span>
+                        <label class="ios-toggle">
+                            <input type="checkbox" data-live-vis="bottom-icons" checked>
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+                    <div class="switch-tile">
+                        <span>✕ 右上角关闭按钮</span>
+                        <label class="ios-toggle">
+                            <input type="checkbox" data-live-vis="exit-btn" checked>
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
                 </div>
             </div>
 
@@ -2501,7 +3452,7 @@
                 </div>
                 <div class="switch-grid">
                     <div class="switch-tile highlight-tile">
-                        <span>✨ Laya 精选内容标</span>
+                        <span>✨ SuSu 精选内容标</span>
                         <label class="ios-toggle">
                             <input type="checkbox" id="sw-dy-featured" checked>
                             <span class="slider-round"></span>
@@ -2536,7 +3487,7 @@
                         </label>
                     </div>
                     <div class="switch-tile">
-                        <span>顶部导航栏 (抖音/Laya)</span>
+                        <span>顶部导航栏 (抖音/SuSu)</span>
                         <label class="ios-toggle">
                             <input type="checkbox" id="sw-dy-top-nav" checked>
                             <span class="slider-round"></span>
@@ -2545,21 +3496,23 @@
                 </div>
             </div>
 
-            <div class="panel-card">
+            <div class="panel-card" id="card-dy-author">
                 <div class="card-header">
                     <span>📊 互动数据与作者资料</span>
                     <button type="button" class="btn btn-secondary btn-sm" id="btn-random-viral-metrics" title="按上传视频时长规律 (5000~100万) 重新随机生成点赞、评论、收藏、分享与在看人数">🎲 按时长规律随机</button>
                 </div>
                 <div class="form-row">
-                    <label>作者真实中国风头像 (支持切换男/女/随机更换，或手动填指定头像URL)</label>
+                    <label>作者/主播真实海外华人社交头像 (150+ IG/小红书/台湾生活照，或手动填URL)</label>
                     <div style="display: flex; gap: 6px; margin-bottom: 6px;">
-                        <select id="sel-author-avatar-gender" style="width: 126px; flex-shrink: 0;" title="选择作者头像性别偏好">
-                            <option value="cn-mixed" selected>🇨🇳 男女随机</option>
-                            <option value="cn-female">👩 中国女生</option>
-                            <option value="cn-male">👦 中国男生</option>
+                        <select id="sel-author-avatar-gender" style="width: 152px; flex-shrink: 0;" title="选择作者/主播头像风格偏好">
+                            <option value="overseas-mix" selected>🌏 海外华人真实混搭</option>
+                            <option value="cn-female">👩 INS/小红书女生自拍</option>
+                            <option value="cn-male">👦 潮男/日常男生自拍</option>
+                            <option value="cn-vibes">🌅 IG氛围感风景/咖啡</option>
+                            <option value="cn-pets">🐱 真实猫狗萌宠</option>
                         </select>
                         <input type="file" id="dy-avatar-uploader" accept="image/*" style="display: none;">
-                        <button type="button" class="btn btn-primary btn-sm" style="flex: 1;" id="btn-random-author-avatar" title="点击从真实中国风图库随机切换头像">🎲 随机换头像</button>
+                        <button type="button" class="btn btn-primary btn-sm" style="flex: 1;" id="btn-random-author-avatar" title="点击从150+海外华人真实社交图库随机切换头像">🎲 随机换头像</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('dy-avatar-uploader').click()">📁 上传</button>
                         <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-avatar" title="恢复官方默认头像">恢复</button>
                     </div>
@@ -2601,7 +3554,7 @@
                 <div class="form-row">
                     <label>作者账号昵称 (支持英文或繁体中文，点骰子直接换名字)</label>
                     <div class="input-with-dice">
-                        <input type="text" id="in-dy-author" value="@Laya 视频">
+                        <input type="text" id="in-dy-author" value="@SuSu 视频">
                         <button type="button" class="btn-inline-dice" id="btn-random-dy-author" title="点击随机切换英文或繁体中文作者昵称">🎲</button>
                     </div>
                 </div>
@@ -2620,7 +3573,7 @@
                 </div>
                 <div class="form-row">
                     <label>作品文案说明 (右侧简体编辑，左侧画面自动显示繁体)</label>
-                    <textarea id="in-dy-desc">Laya 丨 1896 已解锁完整无码未删减版，点击任意处观看</textarea>
+                    <textarea id="in-dy-desc">SuSu 丨 1896 已解锁完整无码未删减版，点击任意处观看</textarea>
                 </div>
                 <div class="form-row">
                     <label>热门标签 (Tags)</label>
@@ -2628,7 +3581,7 @@
                 </div>
             </div>
 
-            <div class="panel-card">
+            <div class="panel-card" id="card-dy-hotspot">
                 <div class="card-header">
                     <span>🔥 热点与热搜词配置</span>
                 </div>
@@ -2647,8 +3600,8 @@
                     <input type="text" id="in-dy-campaign" value="作者声明：虚构演绎，仅供娱乐" placeholder="输入简体中文即可，左侧画面自动转为繁体">
                 </div>
                 <div class="form-row">
-                    <label>✨ Laya 精选内容徽章文字</label>
-                    <input type="text" id="in-dy-featured-title" value="Laya 精选内容">
+                    <label>✨ SuSu 精选内容徽章文字</label>
+                    <input type="text" id="in-dy-featured-title" value="SuSu 精选内容">
                 </div>
                 <div class="form-row">
                     <label>🔥 上升热点标题词</label>
@@ -2671,7 +3624,7 @@
                             <option value="热门搜索">热门搜索 ·</option>
                             <option value="none">不加前缀</option>
                         </select>
-                        <input type="text" id="in-dy-gold-title" value="猜你想搜 · Laya 独家完整版合集" style="flex: 1;">
+                        <input type="text" id="in-dy-gold-title" value="猜你想搜 · SuSu 独家完整版合集" style="flex: 1;">
                     </div>
                 </div>
             </div>
@@ -2690,27 +3643,44 @@
                     </label>
                 </div>
 
-                <div class="form-row" style="margin-top: 4px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(254, 44, 85, 0.32); border-radius: 7px; padding: 7px 9px;">
-                    <div class="range-box" style="margin-bottom: 4px;">
-                        <label style="color: #fda4af; font-weight: 700;">🔠 评论区字号 (0.8x ~ 1.5x · 头像同步缩放)</label>
-                        <div style="display: flex; align-items: center; gap: 6px;">
-                            <span class="range-value" id="txt-dy-cmt-font-scale">1.0x</span>
-                            <button type="button" class="sub-mini-act" id="btn-reset-cmt-font-scale" title="恢复默认 1.0x 字号与默认评论区高度" style="padding: 1px 6px; font-size: 10px;">重置</button>
+                <div class="form-grid-2" style="margin-top: 4px; gap: 6px;">
+                    <div class="form-row" style="margin:0; background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 7px; padding: 7px 9px;">
+                        <div class="range-box" style="margin-bottom: 4px;">
+                            <label style="color: #7dd3fc; font-weight: 700;">📦 评论区区域高度 (独立于字号)</label>
+                            <div style="display: flex; align-items: center; gap: 5px;">
+                                <span class="range-value" id="txt-dy-cmt-area-height" style="color:#7dd3fc;">56%</span>
+                                <button type="button" class="sub-mini-act" id="btn-reset-cmt-drawer-area" title="仅恢复评论区默认区域高度（不改变评论文字字号）" style="padding: 1px 6px; font-size: 10px;">重置区域</button>
+                            </div>
                         </div>
+                        <input type="range" id="in-dy-cmt-area-height" min="24" max="82" step="1" value="56" title="独立放大/缩小评论区抽屉区域高度占比 (24%~82%)，不改变里面评论文字大小">
                     </div>
-                    <input type="range" id="in-dy-cmt-font-scale" min="0.8" max="1.5" step="0.05" value="1.0">
+                    <div class="form-row" style="margin:0; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(254, 44, 85, 0.35); border-radius: 7px; padding: 7px 9px;">
+                        <div class="range-box" style="margin-bottom: 4px;">
+                            <label style="color: #fda4af; font-weight: 700;">🔠 评论里面文字大小 (独立缩放)</label>
+                            <div style="display: flex; align-items: center; gap: 5px;">
+                                <span class="range-value" id="txt-dy-cmt-font-scale">1.0x</span>
+                                <button type="button" class="sub-mini-act" id="btn-reset-cmt-font-scale" title="仅恢复默认 1.0x 评论文字字号（不改变评论区区域高度）" style="padding: 1px 6px; font-size: 10px;">重置字号</button>
+                            </div>
+                        </div>
+                        <input type="range" id="in-dy-cmt-font-scale" min="0.65" max="1.85" step="0.05" value="1.0" title="独立放大/缩小评论区里面的文字与头像大小，不改变评论区区域高度">
+                    </div>
                 </div>
 
                 <div class="form-row">
-                    <label>👤 评论区真实中国风头像库 (拒绝欧美脸/假人，支持换男/女/随机及单条改URL)</label>
-                    <div style="display: flex; gap: 6px;">
-                        <select id="sel-cmt-avatar-api" style="flex: 1;">
-                            <option value="cn-mixed" selected>🇨🇳 真实中国风 · 男女混合随机 (推荐)</option>
-                            <option value="cn-female">👩 真实中国风 · 纯女生头像 (自然生活照/自拍)</option>
-                            <option value="cn-male">👦 真实中国风 · 纯男生头像 (清爽阳光生活照)</option>
+                    <label>🌏 评论区海外华人真实社交头像库 (IG/Threads/小红书/抖音 150+高清自拍生活照·萌宠·氛围头)</label>
+                    <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+                        <select id="sel-cmt-avatar-api" style="flex: 1; min-width: 180px;">
+                            <option value="overseas-mix" selected>🌏 海外华人真实社交混合 (IG男女自拍+生活照+萌宠+氛围·推荐)</option>
+                            <option value="cn-mixed">👫 海外华人真人男女自拍混合 (IG/小红书生活照)</option>
+                            <option value="cn-female">👩 海外华人纯女生头像 (IG/小红书日常自拍/咖啡探店·49+张)</option>
+                            <option value="cn-male">👦 海外华人纯男生头像 (IG/Threads潮男街拍/车内生活照·36+张)</option>
+                            <option value="cn-vibes">🌆 海外华人IG氛围感头像 (海边日落/跑车夜景/咖啡背影)</option>
+                            <option value="cn-pets">🐱 海外华人真实居家猫狗萌宠实拍 (布偶/柴犬/柯基)</option>
+                            <option value="cn-anime">✨ 高质感二次元/潮流情头动漫头像</option>
                         </select>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-cmt-switch-female" title="一键将所有评论换成真实中国女生头像">换女头</button>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-cmt-switch-male" title="一键将所有评论换成真实中国男生头像">换男头</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-cmt-switch-female" title="一键将所有评论换成海外华人真实女生自拍头像">换女头</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-cmt-switch-male" title="一键将所有评论换成海外华人真实男生头像">换男头</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-cmt-switch-overseas-mix" style="background:linear-gradient(90deg,#0284c7,#7c3aed); border:none;" title="一键为所有评论、直播间观众与送礼人重新分配不重复的海外华人真实社交头像">🎲 全换海外华人头</button>
                     </div>
                 </div>
 
@@ -2823,7 +3793,7 @@
 
         <!-- ================= 选项卡 4: 高级弹幕工坊 ================= -->
         <div id="panel-dm-settings" class="tab-panel">
-            <div class="panel-card">
+            <div class="panel-card" id="card-dm-studio">
                 <div class="card-header">
                     <span>💬 弹幕运动与定格控制</span>
                     <button class="btn btn-sm" id="btn-add-danmaku">+ 新增轨道</button>
@@ -2844,10 +3814,16 @@
                     <div>• <b>默认样式</b>：最基础白字黑边（可在下方轨道单独改色）</div>
                 </div>
 
-                <div class="form-row" style="margin-top: 4px; background:rgba(15, 23, 42, 0.55); border:1px solid rgba(16, 185, 129, 0.3); border-radius:7px; padding:8px;">
-                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
-                        <label style="margin-bottom:0; color:#6ee7b7; font-weight:700;">📱 竖屏弹幕显示区域范围 (默认仅占画面上方区域 10%~24%)</label>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-dm-port-range" style="padding:2px 6px; font-size:10px;" title="恢复竖屏上方区域 10% ~ 24%">恢复上方10%~24%</button>
+                <div class="form-row" style="margin-top: 4px; background:rgba(15, 23, 42, 0.55); border:1px solid rgba(16, 185, 129, 0.35); border-radius:7px; padding:8px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:5px;">
+                        <label style="margin-bottom:0; color:#6ee7b7; font-weight:700;">📦 1. 弹幕显示区域大小与整体挪位置 (不改字号)</label>
+                        <div style="display:inline-flex; gap:3px; flex-wrap:wrap;">
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-dm-area-up" style="padding:2px 6px; font-size:10px;" title="整体向上挪动弹幕显示区域（不改字号）">▲上移</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-dm-area-down" style="padding:2px 6px; font-size:10px;" title="整体向下挪动弹幕显示区域（不改字号）">▼下移</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-dm-area-shrink" style="padding:2px 6px; font-size:10px;" title="缩小弹幕显示区域高度（不改字号）">框-</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-dm-area-expand" style="padding:2px 6px; font-size:10px;" title="放大弹幕显示区域高度（不改字号）">框+</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-dm-port-range" style="padding:2px 6px; font-size:10px;" title="恢复竖屏上方区域 10% ~ 24%">重置区域</button>
+                        </div>
                     </div>
                     <div class="form-grid-2" style="gap:8px;">
                         <div>
@@ -2855,14 +3831,14 @@
                                 <label style="font-size:11px;">上边界 (距顶部)</label>
                                 <span class="range-value" id="txt-dm-port-min">10%</span>
                             </div>
-                            <input type="range" id="in-dm-port-min" min="5" max="80" value="10">
+                            <input type="range" id="in-dm-port-min" min="4" max="82" value="10">
                         </div>
                         <div>
                             <div class="range-box">
                                 <label style="font-size:11px;">下边界 (距顶部)</label>
                                 <span class="range-value" id="txt-dm-port-max">24%</span>
                             </div>
-                            <input type="range" id="in-dm-port-max" min="14" max="90" value="24">
+                            <input type="range" id="in-dm-port-max" min="10" max="92" value="24">
                         </div>
                     </div>
                 </div>
@@ -2883,6 +3859,39 @@
                     </select>
                 </div>
 
+                <div class="form-row" style="margin-top: 4px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 8px 10px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                        <span style="font-size:11.5px; font-weight:800; color:#6ee7b7;">🤖 AI 视觉识别视频/图片生成弹幕话术 (全模式通用)</span>
+                        <div class="ai-status-with-secret">
+                            <span id="txt-dm-studio-ai-status" style="font-size:10px; color:#34d399; font-weight:700;">⚡ 每次调用间隔 ≥ 30秒</span>
+                            <label class="ai-unl-mini-toggle" title="進階權限開關">
+                                <input type="checkbox" id="sw-dm-studio-ai-unl">
+                                <span class="ai-unl-mini-slider"></span>
+                            </label>
+                            <span class="ai-unl-pwd-pop" id="box-dm-studio-ai-unl-pwd" style="display:none;">
+                                <input type="password" id="in-dm-studio-ai-unl-pwd" class="ai-unl-pwd-inp" placeholder="密碼" autocomplete="off">
+                                <button type="button" id="btn-dm-studio-ai-unl-ok" class="ai-unl-pwd-btn">✓</button>
+                            </span>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:6px;">
+                        <button type="button" class="btn btn-sm" id="btn-dm-studio-ai-gen" style="flex:1; background:linear-gradient(135deg,#059669,#10b981); color:#fff; border:none; font-weight:800; padding:6px 10px;" title="无论上传的是视频还是图片，一键通过 AI 识别画面内容并生成弹幕话术">🤖 AI 识别视频/图片获取弹幕话术</button>
+                        <span class="ai-dm-count-ctl" title="設置一次性生成多少條彈幕（默認25條，最高150條）">
+                            <span>生成</span>
+                            <input type="number" id="in-dm-studio-ai-count" min="1" max="150" value="25" class="ai-dm-count-inp">
+                            <span>條</span>
+                            <button type="button" class="ai-cnt-qbtn is-active" data-cnt="25" data-ai-cnt="25">25</button>
+                            <button type="button" class="ai-cnt-qbtn" data-cnt="50" data-ai-cnt="50">50</button>
+                            <button type="button" class="ai-cnt-qbtn" data-cnt="100" data-ai-cnt="100">100</button>
+                            <button type="button" class="ai-cnt-qbtn" data-cnt="150" data-ai-cnt="150">150</button>
+                        </span>
+                    </div>
+                    <label style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:#a7f3d0; cursor:pointer; user-select:none;">
+                        <input type="checkbox" id="sw-dm-studio-auto-ai" checked style="accent-color:#10b981; width:13px; height:13px; cursor:pointer;">
+                        <span>上传视频或图片时自动通过 AI 获取并填充弹幕 (默认25条，最高可调150条)</span>
+                    </label>
+                </div>
+
                 <div class="form-row" style="margin-top: 4px;">
                     <label>预设案例库 (点击一键装载)：</label>
                     <div style="display: flex; flex-direction: column; gap: 5px;">
@@ -2893,17 +3902,22 @@
                             💥 【剧情高能爆点组】
                         </button>
                         <button class="btn btn-secondary btn-preset-load" data-preset="traffic" style="justify-content: flex-start; font-size:11px; padding: 6px 10px;">
-                            👑 【Laya暗号特权引流组】
+                            👑 【SuSu暗号特权引流组】
                         </button>
                     </div>
                 </div>
 
-                <div class="form-row" style="margin-top: 6px;">
-                    <div class="range-box">
-                        <label>全局弹幕字号大小</label>
-                        <span class="range-value" id="txt-danmaku-size">14px</span>
+                <div class="form-row" style="margin-top: 6px; background:rgba(168, 85, 247, 0.08); border:1px solid rgba(192, 132, 252, 0.4); border-radius:7px; padding:8px;">
+                    <div class="range-box" style="margin-bottom:4px; flex-wrap:wrap; gap:4px;">
+                        <label style="color:#e9d5ff; font-weight:700;">🔤 2. 弹幕文字独立放大缩小 (不改区域与位置)</label>
+                        <div style="display:inline-flex; align-items:center; gap:4px;">
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-dm-font-down" style="padding:1px 7px; font-size:10.5px;" title="缩小所有弹幕文字大小（不改变弹幕区域和位置）">字-</button>
+                            <span class="range-value" id="txt-danmaku-size" style="color:#f0abfc;">14px</span>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-dm-font-up" style="padding:1px 7px; font-size:10.5px;" title="放大所有弹幕文字大小（不改变弹幕区域和位置）">字+</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-dm-font-reset" style="padding:1px 6px; font-size:10px;" title="仅重置弹幕文字字号为默认 14px（不改变弹幕区域和位置）">重置字号</button>
+                        </div>
                     </div>
-                    <input type="range" id="in-danmaku-size" min="12" max="32" value="14">
+                    <input type="range" id="in-danmaku-size" min="10" max="44" value="14">
                 </div>
 
                 <div class="form-row">
@@ -2917,7 +3931,7 @@
         </div>
 
         <!-- ================= 独立取景框与画面裁切控制 ================= -->
-        <div class="panel-card">
+        <div class="panel-card" id="card-crop-box">
             <div class="card-header">
                 <span>📐 独立取景框</span>
                 <span class="badge-tip">所选即所得</span>
@@ -2980,12 +3994,12 @@
     </div>
 </main>
 
-<script src="logos.js"></script>
-<script src="player.js"></script>
-<script src="danmaku.js"></script>
-<script src="app.js"></script>
+<script src="logos.js?v=20261209_v66"></script>
+<script src="player.js?v=20261209_v66"></script>
+<script src="danmaku.js?v=20261209_v66"></script>
+<script src="app.js?v=20261209_v66"></script>
 <script>
-    // 自动迁移旧版 "4K-Laya-8669" 缓存为独立的 [4K 徽标] + [Laya-1896]
+    // 自动迁移旧版 "4K-Laya-8669" / "Laya-1896" 缓存为独立的 [4K 徽标] + [SuSu-1896]
     window.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => {
             const inMain = document.getElementById('in-m-main-title');
@@ -2994,9 +4008,9 @@
             const dispBadge = document.getElementById('m-disp-res-badge');
             const selBadge = document.getElementById('sel-m-res-badge');
 
-            if (inMain && (inMain.value === '4K-Laya-8669' || !inMain.value)) {
-                inMain.value = 'Laya-1896';
-                if (dispMain) dispMain.textContent = 'Laya-1896';
+            if (inMain && (inMain.value === '4K-Laya-8669' || inMain.value === 'Laya-1896' || !inMain.value)) {
+                inMain.value = 'SuSu-1896';
+                if (dispMain) dispMain.textContent = 'SuSu-1896';
             }
             if (swBadge && dispBadge) {
                 swBadge.checked = true;
